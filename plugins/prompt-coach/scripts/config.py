@@ -1516,6 +1516,86 @@ def cmd_library(cwd: Path, query: str | None, as_json: bool = False,
     return 0
 
 
+def cmd_model(cwd: Path, model: str | None, item: str | None,
+              state: str | None, scope: str, dry_run: bool = False,
+              as_json: bool = False) -> int:
+    """v1.6.0 — the per-model switch, without hand-editing JSON.
+
+    No arguments: show the model this session runs, what is switched off for
+    it and why, and the model_rules tables. With arguments: set one entry.
+    `item` is a rule or tip id, or `*` for the whole catalog; `state` is
+    on | off | clear.
+    """
+    cfg = _analyzer.resolve_config(cwd)
+    if model is None:
+        running = _analyzer.resolve_model(cfg, cwd)
+        gated = _analyzer.gated_out(cfg, running) if running else {}
+        tables = {s: _load_json(_scope_path(s, cwd)).get("model_rules") or {}
+                  for s in ("global", "repo")}
+        if as_json:
+            print(json.dumps({"model": running, "coach_off":
+                              _analyzer.coach_off_for_model(cfg, running),
+                              "gated": gated, "model_rules": tables}, indent=2))
+            return 0
+        print(f"prompt-coach — per-model switch")
+        print(f"  Model this session: {running or 'unknown (no transcript yet)'}")
+        if running and _analyzer.coach_off_for_model(cfg, running):
+            print("  The coach is switched OFF for this model.")
+        elif gated:
+            print(f"  Switched off here ({len(gated)}):")
+            for rid, why in sorted(gated.items()):
+                print(f"    ⊘ {rid} — {why}")
+        else:
+            print("  Nothing is switched off for this model.")
+        for s, table in tables.items():
+            if table:
+                print(f"  model_rules ({s}): {json.dumps(table)}")
+        print()
+        print("  Change it:  config model <model> <rule-id | *> on|off|clear")
+        print("  e.g.        config model fable '*' off        (coach off on Fable)")
+        print("              config model opus-5-5 no-verify-loop on")
+        return 0
+
+    if item is None or state not in ("on", "off", "clear"):
+        print("usage: config model <model> <rule-id | *> on|off|clear",
+              file=sys.stderr)
+        return 2
+    known = {r.id for r in _analyzer.RULES} | {t.id for t in _analyzer.TIPS}
+    if item != "*" and item not in known:
+        print(f"unknown rule or tip id: {item}", file=sys.stderr)
+        return 2
+    key = _analyzer.model_key(model)
+    if not key or key == "*":
+        print("name a model, e.g. fable, opus-5-5, claude-sonnet-5",
+              file=sys.stderr)
+        return 2
+    path = _scope_path(scope, cwd)
+    existing = _load_json(path)
+    table = dict(existing.get("model_rules") or {})
+    entry = dict(table.get(key) or {})
+    if state == "clear":
+        entry.pop(item, None)
+    else:
+        entry[item] = state
+    if entry:
+        table[key] = entry
+    else:
+        table.pop(key, None)
+    what = "every rule and tip" if item == "*" else item
+    verb = {"on": "on", "off": "off", "clear": "back to the shipped default"}[state]
+    if dry_run:
+        print(f"[dry-run] would set {what} {verb} for {key}* in {scope} ({path})")
+        return 0
+    merged = dict(existing)
+    if table:
+        merged["model_rules"] = table
+    else:
+        merged.pop("model_rules", None)
+    _save_json(path, merged)
+    print(f"{what} is {verb} for models starting {key} ({scope} config: {path})")
+    return 0
+
+
 def _main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="config", description=__doc__)
     p.add_argument("--scope", choices=["global", "repo"], default="global")
@@ -1527,6 +1607,10 @@ def _main(argv: list[str]) -> int:
     sub.required = False  # default to 'show'
 
     sub.add_parser("show").add_argument("category", nargs="?", default=None)
+    s_model = sub.add_parser("model")
+    s_model.add_argument("model", nargs="?", default=None)
+    s_model.add_argument("item", nargs="?", default=None)
+    s_model.add_argument("state", nargs="?", default=None)
     sub.add_parser("get").add_argument("key")
     sub.add_parser("describe").add_argument("key")
     sub.add_parser("options").add_argument("key")
@@ -1570,6 +1654,9 @@ def _main(argv: list[str]) -> int:
         return cmd_show(cwd, getattr(args, "category", None), args.as_json)
     if verb == "get":
         return cmd_get(cwd, args.key, args.as_json)
+    if verb == "model":
+        return cmd_model(cwd, args.model, args.item, args.state, args.scope,
+                         args.dry_run, args.as_json)
     if verb == "describe":
         return cmd_describe(cwd, args.key, args.as_json)
     if verb == "set":

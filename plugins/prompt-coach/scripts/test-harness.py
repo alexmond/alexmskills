@@ -813,12 +813,19 @@ def t_model_carveout():
     expected = {"no-verify-loop", "no-chain-of-thought",
                 "no-agents-for-parallel-lookup"}
 
-    on5 = set(m.carved_out_rules(cfg, "claude-opus-5"))
+    # Only the OBSOLETE direction is under test here; rules declared for a
+    # newer model (Opus 5.5's own) are also held back on Opus 5, as not-yet.
+    def obsolete(model):
+        return {rid for rid in m.carved_out_rules(cfg, model)
+                if m.gate_state(next(r for r in m.RULES if r.id == rid),
+                                model) == "obsolete"}
+
+    on5 = obsolete("claude-opus-5")
     check("carve-out fires on Opus 5", on5 == expected,
           f"got {sorted(on5)}")
 
     # Prefix match, so a dated or context-tagged id still resolves.
-    tagged = set(m.carved_out_rules(cfg, "claude-opus-5[1m]"))
+    tagged = obsolete("claude-opus-5[1m]")
     check("carve-out matches suffixed Opus 5 ids", tagged == expected,
           f"got {sorted(tagged)}")
 
@@ -898,10 +905,14 @@ def t_model_gate_names_models_exactly():
     # Opus 5 — not because its id happens to start the same way.
     check("Opus 5.5 is listed by name",
           "claude-opus-5-5" in m.OPUS_5 and "claude-opus-5" in m.OPUS_5)
+    # Re-checked against the Opus 5.5 guidance (2026-10-29): the Opus 5
+    # patterns still hold, so the same five are off. Opus 5 additionally holds
+    # back the two rules that exist only because of Opus 5.5.
+    g55, g5 = m.gated_out(cfg, "claude-opus-5-5"), m.gated_out(cfg, "claude-opus-5")
     check("Opus 5.5 gets the same gate as Opus 5",
-          m.gated_out(cfg, "claude-opus-5-5") == m.gated_out(cfg, "claude-opus-5")
-          and len(m.gated_out(cfg, "claude-opus-5-5")) == 5,
-          str(sorted(m.gated_out(cfg, "claude-opus-5-5"))))
+          len(g55) == 5 and set(g55) < set(g5)
+          and set(g5) - set(g55) == {"think-less-prompt", "vague-style-avoid"},
+          f"5.5={sorted(g55)} 5={sorted(g5)}")
     check("the Opus-5-only rules are live on Opus 5.5 too",
           not ({"self-check-request", "subagent-for-verification"}
                & set(m.gated_out(cfg, "claude-opus-5-5"))))
@@ -978,6 +989,154 @@ def t_opus5_rules():
     check("the two gated rules ARE live on Opus 5",
           not ({"self-check-request", "subagent-for-verification"}
                & set(m.carved_out_rules(cfg, "claude-opus-5"))))
+
+
+def t_fable_gate():
+    """v1.6.0 — Fable is investigated on its own evidence, not given the Opus
+    gate. Its guidance runs opposite to Opus 5 on verification and delegation,
+    so only the thinking-in-the-response item is off there."""
+    m = _load_analyzer("_an_fable")
+    cfg = dict(m.DEFAULT_CONFIG)
+    for model in ("claude-fable-5", "claude-fable-5-1", "claude-fable-5-1[1m]",
+                  "claude-mythos-5-1"):
+        g = m.gated_out(cfg, model)
+        obs = {k for k in g if not g[k].startswith("only applies on")}
+        check(f"{model}: only chain-of-thought (rule + tip) is obsolete",
+              obs == {"no-chain-of-thought", "tip-chain-of-thought"},
+              f"got {sorted(obs)}")
+    g = m.gated_out(cfg, "claude-fable-5-1")
+    kept = {"no-verify-loop", "tip-verify-loop", "no-agents-for-parallel-lookup",
+            "no-adversarial-check"}
+    check("Fable keeps verification and delegation advice on",
+          not (kept & set(g)), f"wrongly gated: {sorted(kept & set(g))}")
+    check("the Opus-only self-check rules stay off on Fable",
+          {"self-check-request", "subagent-for-verification"} <= set(g))
+    check("think-less-prompt is live on Fable (thinking always on)",
+          "think-less-prompt" not in g)
+    check("vague-style-avoid is NOT live on Fable (Opus 5.5 evidence only)",
+          "vague-style-avoid" in g)
+    for other in ("claude-fable-6", "claude-fable-5-2", "claude-mythos-5"):
+        check(f"{other} is not gated until it is listed",
+              not m.model_matches(other, m.FABLE))
+
+
+def t_opus55_rules():
+    """v1.6.0 — the two rules drawn from the Opus 5.5 guidance. Half of each
+    block asserts the rule does NOT fire."""
+    m = _load_analyzer("_an_opus55")
+    R = {r.id: r for r in m.RULES}
+    fire = {
+        "think-less-prompt": [
+            "just answer, don't overthink it",
+            "what port does postgres use? no need to think too hard",
+            "rename the variable, think less about it",
+            "summarize this without deliberating",
+            "don't spend too much time thinking, give me the gist",
+        ],
+        "vague-style-avoid": [
+            "build a landing page that doesn't look generic",
+            "make the UI less AI-looking",
+            "design a dashboard, avoid the generic AI look",
+            "redo the site css so it isn't bland",
+        ],
+    }
+    quiet = {
+        "think-less-prompt": [
+            "I don't think that's right, check the logs",
+            "think about the edge cases in parse()",
+            "don't think about the legacy path, it is going away",
+            "think through why the cache misses",
+        ],
+        "vague-style-avoid": [
+            "build a landing page; do not use a cream background, pill buttons or monospace labels",
+            "design the page, avoid a cream background and italic headlines, keep it not generic",
+            "make the error message less generic",
+            "avoid generic exception handling in the parser",
+            "the generic type in the UI module is wrong",
+        ],
+    }
+    for rid, prompts in fire.items():
+        misses = [p for p in prompts if not R[rid].check(p)]
+        check(f"{rid} fires on its cases", not misses, f"missed: {misses}")
+    for rid, prompts in quiet.items():
+        fps = [p for p in prompts if R[rid].check(p)]
+        check(f"{rid} stays quiet on look-alikes", not fps, f"false: {fps}")
+    cfg = dict(m.DEFAULT_CONFIG)
+    for model, live in (("claude-opus-5-5", {"think-less-prompt", "vague-style-avoid"}),
+                        ("claude-opus-5", set()), ("claude-opus-4-8", set()),
+                        ("claude-sonnet-5-5", set())):
+        g = m.gated_out(cfg, model)
+        got = {"think-less-prompt", "vague-style-avoid"} - set(g)
+        check(f"Opus 5.5 rules live on {model}: {sorted(live) or 'none'}",
+              got == live, f"got {sorted(got)}")
+    check("unknown model gates nothing, the new rules included",
+          m.gated_out(cfg, "") == {})
+
+
+def t_model_switch_wildcard():
+    """v1.6.0 — `*` covers the whole catalog for one model; a named id beats
+    it; `*: off` with nothing forced on switches the coach off."""
+    m = _load_analyzer("_an_star")
+    cfg = dict(m.DEFAULT_CONFIG)
+    every = {r.id for r in m.RULES} | {t.id for t in m.TIPS}
+    off = dict(cfg, model_rules={"claude-fable": {"*": "off"}})
+    check("'*: off' gates every rule and tip on that model",
+          set(m.gated_out(off, "claude-fable-5-1")) == every)
+    check("'*: off' switches the coach off on that model",
+          m.coach_off_for_model(off, "claude-fable-5-1"))
+    check("'*: off' does not reach another model",
+          not m.coach_off_for_model(off, "claude-opus-5-5")
+          and m.gated_out(off, "claude-opus-4-8") == m.gated_out(cfg, "claude-opus-4-8"))
+    one = dict(cfg, model_rules={"claude-fable": {"*": "off", "vague-reference": "on"}})
+    check("a named 'on' beats '*: off'",
+          "vague-reference" not in m.gated_out(one, "claude-fable-5")
+          and not m.coach_off_for_model(one, "claude-fable-5"))
+    allon = dict(cfg, model_rules={"claude-opus-5-5": {"*": "on"}})
+    check("'*: on' ignores every shipped gate on that model",
+          m.gated_out(allon, "claude-opus-5-5") == {})
+    check("model_key reads names the way people type them",
+          [m.model_key(x) for x in ("fable", "Opus 5.5", "claude-sonnet-5", "*",
+                                    "opus_5.5")]
+          == ["claude-fable", "claude-opus-5-5", "claude-sonnet-5", "*",
+              "claude-opus-5-5"])
+
+    # End to end: the hook stays silent and logs why.
+    h, c = _fresh()
+    (c / ".claude/prompt-coach/config.json").write_text(json.dumps({
+        "model_override": "claude-fable-5-1",
+        "model_rules": {"claude-fable": {"*": "off"}}}))
+    _, ctx = _hook(c, h, "fix it")
+    log = (c / ".claude/prompt-coach/log.md").read_text() \
+        if (c / ".claude/prompt-coach/log.md").exists() else ""
+    check("hook is silent on a switched-off model and logs why",
+          ctx == "" and "skipped:model-off:claude-fable-5-1" in log,
+          f"ctx={ctx[:60]!r}")
+
+
+def t_config_model_verb():
+    """v1.6.0 — `config model` sets and clears per-model entries, keyed by
+    the name a person types."""
+    h, c = _fresh()
+    r = _cfg(c, h, "--scope", "repo", "model", "fable", "*", "off")
+    conf = json.loads((c / ".claude/prompt-coach/config.json").read_text())
+    check("config model fable '*' off writes claude-fable",
+          r.returncode == 0
+          and conf.get("model_rules") == {"claude-fable": {"*": "off"}},
+          r.stdout + r.stderr)
+    r = _cfg(c, h, "--scope", "repo", "model", "Opus 5.5", "no-verify-loop", "on")
+    conf = json.loads((c / ".claude/prompt-coach/config.json").read_text())
+    check("config model 'Opus 5.5' rule on writes claude-opus-5-5",
+          conf["model_rules"].get("claude-opus-5-5") == {"no-verify-loop": "on"})
+    _cfg(c, h, "--scope", "repo", "model", "fable", "*", "clear")
+    _cfg(c, h, "--scope", "repo", "model", "opus-5-5", "no-verify-loop", "clear")
+    conf = json.loads((c / ".claude/prompt-coach/config.json").read_text())
+    check("clearing the last entry removes model_rules",
+          "model_rules" not in conf, json.dumps(conf))
+    r = _cfg(c, h, "--scope", "repo", "model", "fable", "no-such-rule", "off")
+    check("an unknown rule id is refused", r.returncode == 2)
+    r = _cfg(c, h, "--json", "model")
+    check("config model with no args reports", r.returncode == 0
+          and "model_rules" in json.loads(r.stdout), r.stderr)
 
 
 def t_model_gate_covers_tips():
@@ -1262,6 +1421,10 @@ CHECKS = [
     t_model_carveout,
     t_model_gate_names_models_exactly,
     t_opus5_rules,
+    t_fable_gate,
+    t_opus55_rules,
+    t_model_switch_wildcard,
+    t_config_model_verb,
     t_model_gate_covers_tips,
     t_model_switch_config,
     t_applies_only_on_is_symmetric,

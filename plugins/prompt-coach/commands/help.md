@@ -78,6 +78,8 @@ SAY-IT PHRASES (talk to Claude naturally; Claude edits the right file)
     "coach pause 10"                  silence for the next N prompts
     "coach off <rule-id>"             permanently disable one rule
     "coach on <rule-id>"              re-enable it
+    "coach off on fable"              whole coach off for one model ('*' off)
+    "coach off <rule-id> on opus 5.5" one rule off for one model
     "coach reactivate <rule-id>"      per-repo — re-open a rule that mastered globally
     "disable praise"                  silence encouragement, keep nudges
     "praise every N prompts"          set praise_ratio

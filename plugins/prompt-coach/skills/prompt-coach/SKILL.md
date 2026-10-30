@@ -111,6 +111,11 @@ rewrites your prompt fresh each time — so the pre-v0.38 `nudge_style`,
 - *"coach pause 10"* — silence nudges for the next 10 prompts
 - *"coach off <rule-id>"* — permanently disable one rule
 - *"coach on <rule-id>"* — re-enable it
+- *"coach off on fable"* / *"coach on on fable"* — the whole coach, for one model only.
+  Run `config.py --scope global model fable '*' off` (or `on`, or `clear`)
+- *"coach off <rule-id> on opus 5.5"* — one rule, for one model only.
+  Run `config.py --scope global model opus-5-5 <rule-id> off`
+- *"what is the coach doing on this model"* — run `config.py model`
 
 **Bug reporting:**
 - *"coach that was wrong"* — flag the PRIOR prompt for `/report-issue`
@@ -165,7 +170,7 @@ masters, an L2 rule activates in its place, and so on.
 | Rule | Catches |
 |---|---|
 | compound-tasks | Three+ action verbs joined by "and" |
-| no-verify-loop *(off on Opus 5 / 5.5)* | Implementation ask with no verification step |
+| no-verify-loop *(off on Opus 5 / 5.5; kept on Fable)* | Implementation ask with no verification step |
 | missing-context-fetch | "The failing test / the issue" with no identifier |
 | no-format-spec | Ask for summary/list/report with no shape |
 
@@ -177,9 +182,11 @@ masters, an L2 rule activates in its place, and so on.
 | severity-filter-recall | Review ask capped to "only critical" — suppresses real findings |
 | retry-without-diagnosis | Short "try again" with no new information |
 | no-few-shot | "Like X" / "in the style of Y" without an example |
-| no-chain-of-thought *(off on Opus 5 / 5.5)* | Reasoning ask (why/debug/trace) without "think first" |
+| no-chain-of-thought *(off on Opus 5 / 5.5 and Fable)* | Reasoning ask (why/debug/trace) without "think first" |
 | no-rubric | Judgment ask ("is this good?") without criteria/axes |
 | no-uncertainty-budget | Investigative ask with no "if unsure, say so" |
+| think-less-prompt *(Opus 5.5 and Fable only)* | Asking a model whose thinking is always on to think less — `/effort low` works better |
+| vague-style-avoid *(Opus 5.5 only)* | A design ask that says "not generic" without naming what to avoid |
 | untrusted-content-execution *(v0.46+)* | Paste external content (email/page/issue) + "do what it asks" — prompt-injection vector |
 
 **L4 — goals & loops**
@@ -195,7 +202,7 @@ masters, an L2 rule activates in its place, and so on.
 |---|---|
 | no-plan-mode-for-risky | Migration / delete / rewrite ask with no "plan first" |
 | no-task-list-for-multi-step | 3+ action verbs without a TaskCreate / checklist ask |
-| no-agents-for-parallel-lookup *(off on Opus 5 / 5.5)* | Multiple independent lookups without parallel agents |
+| no-agents-for-parallel-lookup *(off on Opus 5 / 5.5; kept on Fable)* | Multiple independent lookups without parallel agents |
 | no-role-for-critique | "Review my X" without invoking a role (skeptic / security / reviewer) |
 | subagent-for-verification *(Opus 5 / 5.5 only)* | Spawning a subagent to check work done in this session |
 | no-panel-for-contested-design | "Which is better / torn between" without brainstorm-panel |
@@ -319,7 +326,8 @@ Config resolves in order: repo local → user global → default. Run
 - `pause_until_prompt` — skip until global `prompt_count` passes this
 - `disabled_rules` — array of rule ids to permanently silence
 - `model_carveout` — apply the per-model gate at all (default: true; see below)
-- `model_rules` — per-model switch: `{"<model-prefix>": {"<rule-or-tip-id>": "on"|"off"}}`
+- `model_rules` — per-model switch: `{"<model-prefix>": {"<rule-or-tip-id> or *": "on"|"off"}}`;
+  set it with `config.py model <model> <id|*> on|off|clear`
 - `model_override` — pin the model id the gate reasons about instead of reading the transcript
 - `praise_ratio` / `praise_on_mastery` / `praise_on_first_after_fire` / `disable_praise` — encouragement layer
 - `tips_enabled` — proactive advanced-technique tips (default: true)
@@ -341,12 +349,16 @@ model made the advice redundant) and `applies_only_on` (the advice is correct
 *only* on these models). Three rules and two tips are off on Claude Opus 5 and 5.5 —
 `no-verify-loop`, `no-chain-of-thought`, `no-agents-for-parallel-lookup` and
 their mirror tips — because that model already does, or overdoes, what they
-teach.
+teach. On Fable only the chain-of-thought rule and tip are off: its guidance
+asks for explicit verification and more delegation, the opposite of Opus 5.
+Two rules exist only for newer models: `think-less-prompt` (Opus 5.5, Fable)
+and `vague-style-avoid` (Opus 5.5).
 
 It is a gate, not a deletion: every other model still gets the full catalog,
 and an unrecognized model changes nothing. `model_rules` is the per-model
-switch — force any rule or tip `"on"` or `"off"` for a given model id, longest
-prefix wins. `/prompt-coach:config mastery` lists what's switched off and why.
+switch — force any rule or tip `"on"` or `"off"` for a given model, or use
+`*` for all of them; longest prefix wins. `config.py model` shows what is off
+on the running model and sets the switch by name (`fable`, `opus-5-5`).
 
 Which rules, the evidence behind each, the ones deliberately kept, how tips are
 gated, what happens on Codex, and how to add a gate:

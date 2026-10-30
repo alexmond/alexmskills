@@ -152,6 +152,8 @@ DEFAULT_CONFIG = {
     "model_carveout": True,
     "model_override": None,
     # Per-model switch: {"<model-id-prefix>": {"<rule-or-tip-id>": "on"|"off"}}.
+    # The id "*" covers the whole catalog (v1.6.0): "*": "off" turns the coach
+    # off on that model, "*": "on" ignores the shipped gates; a named id beats it.
     # "on" forces an item back on for that model (overriding a shipped gate),
     # "off" silences one the shipped gate leaves on. Longest matching prefix
     # wins, so a pin for one build beats a family-wide entry. This is the
@@ -339,7 +341,10 @@ CONFIG_SCHEMA = {
         "type": "dict",
         "description": "Per-model switch: model-id prefix → {rule or tip id: 'on'|'off'}. "
                        "'on' forces an item back on for that model despite a shipped "
-                       "gate; 'off' silences one. Longest matching prefix wins.",
+                       "gate; 'off' silences one. Longest matching prefix wins. "
+                       "The id '*' covers every rule and tip: '*': 'off' turns the "
+                       "coach off for that model, '*': 'on' ignores its shipped gates. "
+                       "Easiest set with `config model <model> <id|*> on|off|clear`.",
         "example": {"claude-opus-5": {"no-verify-loop": "on"}},
         "since": "1.4.0",
     },
@@ -1043,12 +1048,16 @@ def gated_out(cfg: dict, model: str, items=None) -> dict[str, str]:
         return {}
     switch = _model_switch(cfg, model)
     out: dict[str, str] = {}
+    wildcard = switch.get("*")         # the whole catalog for this model
     for item in (items if items is not None else list(RULES) + list(TIPS)):
-        forced = switch.get(item.id)
+        forced = switch.get(item.id, wildcard)
         if forced == "on":              # user overrides the shipped gate
             continue
         if forced == "off":
-            out[item.id] = f"switched off for {model} by model_rules config"
+            out[item.id] = (f"switched off for {model} by model_rules config"
+                            if item.id in switch else
+                            f"the coach is switched off for {model} "
+                            f"(model_rules \"*\": \"off\")")
             continue
         state = gate_state(item, model)
         if state == "obsolete":
@@ -1057,6 +1066,15 @@ def gated_out(cfg: dict, model: str, items=None) -> dict[str, str]:
             applies = ", ".join(item.applies_only_on)
             out[item.id] = f"only applies on {applies}"
     return out
+
+
+def coach_off_for_model(cfg: dict, model: str) -> bool:
+    """True when model_rules switches the whole coach off for this model:
+    `"*": "off"` and no single rule or tip forced back on."""
+    switch = _model_switch(cfg, model)
+    if switch.get("*") != "off":
+        return False
+    return not any(v == "on" for k, v in switch.items() if k != "*")
 
 
 def carved_out_rules(cfg: dict, model: str) -> dict[str, str]:
@@ -1264,6 +1282,43 @@ class Rule:
 # gate, unexamined, to any later model whose id began the same way. A new
 # model gets its behaviour gated when it is added here, with its evidence.
 OPUS_5 = ("claude-opus-5", "claude-opus-5-5")
+
+# Re-checked against the Opus 5.5 guidance on 2026-10-29. It says the Opus 5
+# prompting patterns "remain a reasonable starting point", so OPUS_5 still
+# holds for it, and it adds two prompt-level shifts of its own:
+#   - effort, not prompting, is the control for how much it thinks ("lower
+#     the effort level before adding 'think less' instructions");
+#   - a general "avoid a generic AI look" mostly swaps one default style for
+#     another; naming the patterns to avoid is what works.
+OPUS_5_5 = ("claude-opus-5-5",)
+
+# Claude Fable 5 / 5.1, and Mythos 5.1, which the guidance says is the same
+# model as Fable 5.1 with the same behaviour. Investigated 2026-10-29; much of
+# its guidance runs OPPOSITE to Opus 5, so it does NOT inherit the Opus gate:
+#   - thinking is always on and the raw chain of thought is never returned, so
+#     "think it through in your response" is redundant here too  -> gated;
+#   - "make self-verification explicit" and "separate fresh-context verifier
+#     sub-agents tend to outperform self-critique"  -> no-verify-loop stays on,
+#     and the Opus-only self-check / subagent-for-verification rules stay off;
+#   - "instead of suppressing delegation, use sub-agents frequently"
+#     -> no-agents-for-parallel-lookup stays on.
+FABLE = ("claude-fable-5", "claude-fable-5-1", "claude-mythos-5-1")
+
+# Thinking cannot be switched off on these, so effort is the only lever on how
+# much they think.
+THINKING_ALWAYS_ON = OPUS_5_5 + FABLE
+
+
+def model_key(name: str) -> str:
+    """A model name as a person types it -> the id prefix model_rules keys on.
+
+    "fable" -> "claude-fable", "Opus 5.5" -> "claude-opus-5-5",
+    "claude-sonnet-5" stays as it is. `*` and "default" are left alone.
+    """
+    s = re.sub(r"[\s._]+", "-", str(name).strip().lower()).strip("-")
+    if not s or s == "*":
+        return s
+    return s if s.startswith("claude-") else f"claude-{s}"
 
 # What may follow a model's id and still be the same model: a bracketed
 # context tag (`[1m]`), a dated snapshot (`-20260115`), or a routing suffix
@@ -1894,6 +1949,60 @@ def rule_self_check_request(prompt: str) -> bool:
         pl))
 
 
+def rule_think_less_prompt(prompt: str) -> bool:
+    """v1.6.0 — the user asking the model to think less.
+
+    Gated to the models whose thinking cannot be switched off (Opus 5.5, the
+    Fable family). There, effort is the control: the Opus 5.5 guidance says to
+    "lower the effort level before adding 'think less' instructions", because
+    lowering effort reduces thinking, cost and latency more reliably than
+    prompting does. Bare "don't think" is left alone: "I don't think that's
+    right" is an opinion, not an instruction.
+    """
+    pl = prompt.lower()
+    return bool(re.search(
+        r"\b(?:don'?t|do not|no need to|try not to)\s+over-?think\b"
+        r"|\b(?:don'?t|do not|no need to)\s+think\s+(?:too\s+|so\s+)?"
+        r"(?:hard|much|long|deeply)\b"
+        r"|\b(?:think|deliberate)\s+less\b"
+        r"|\bwithout\s+(?:deliberating|overthinking|thinking\s+(?:too\s+)?"
+        r"(?:hard|much|long))\b"
+        r"|\bdon'?t\s+(?:spend|waste)\s+(?:too\s+much\s+|much\s+|a\s+lot\s+of\s+)?"
+        r"time\s+(?:thinking|deliberating|reasoning)\b"
+        r"|\bskip\s+(?:the\s+|your\s+)?(?:thinking|deliberation|deliberating)\b",
+        pl))
+
+
+_DESIGN_CONTEXT = re.compile(
+    r"\b(?:design|ui|ux|frontend|front-end|landing|website|web\s?site|web\s?page|"
+    r"page|css|styling|styles?|layout|theme|visuals?|mockup|dashboard|slides?)\b")
+_VAGUE_STYLE = re.compile(
+    r"(?:\b(?:avoid|not|less|without|no)\b|n'?t\b)[^.;\n]{0,30}?"
+    r"\b(?:generic|ai[- ](?:look(?:ing)?|generated|style|slop)|cookie[- ]cutter|"
+    r"templat(?:e|ed)[- ]?(?:y|looking)?|bland)\b")
+_NAMED_STYLE = re.compile(
+    r"\b(?:do not|don'?t|never)\s+use\b"
+    r"|\b(?:avoid|no)\s+(?:a\s+|the\s+|any\s+)?[a-z-]+(?:\s+[a-z-]+)?\s+"
+    r"(?:backgrounds?|fonts?|buttons?|gradients?|labels?|headlines?|colou?rs?|"
+    r"palettes?|icons?|cards?|shadows?|borders?)\b")
+
+
+def rule_vague_style_avoid(prompt: str) -> bool:
+    """v1.6.0 — a design ask that says "not generic" without saying what.
+
+    Gated to Opus 5.5, whose guidance says: asked for frontend work without
+    design direction it falls back on a few default styles, and "a general
+    instruction such as 'avoid a generic AI look' mostly swaps one default for
+    another. It responds well to instructions that name specific patterns to
+    avoid." Quiet once the prompt names a pattern ("don't use X", "no cream
+    background"), and outside a design context ("a less generic error
+    message" is about wording).
+    """
+    pl = prompt.lower()
+    return bool(_DESIGN_CONTEXT.search(pl) and _VAGUE_STYLE.search(pl)
+                and not _NAMED_STYLE.search(pl))
+
+
 def rule_subagent_for_verification(prompt: str) -> bool:
     """v1.5.0 — the user asking for a subagent whose job is to check the
     model's own work.
@@ -2493,6 +2602,14 @@ SRC_ANTHROPIC_OPUS5 = (
     "Anthropic — Prompting Claude Opus 5",
     "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/"
     "prompting-claude-opus-5")
+# v1.6.0 — the per-model sections of the migration guide (Opus 5.5, Fable
+# 5.1) and the effort page. Cited by the rules gated to those models.
+SRC_ANTHROPIC_MIGRATION = (
+    "Anthropic — Model migration guide (Opus 5.5, Fable 5.1)",
+    "https://platform.claude.com/docs/en/about-claude/models/migration-guide")
+SRC_ANTHROPIC_EFFORT = (
+    "Anthropic — Effort",
+    "https://platform.claude.com/docs/en/build-with-claude/effort")
 SRC_ANTHROPIC_AUTONOMY = ("Anthropic — Balancing autonomy and safety",
                           f"{_ANTHROPIC_BEST}#balancing-autonomy-and-safety")
 SRC_ANTHROPIC_CHAINCOMPLEX = ("Anthropic — Chain complex prompts",
@@ -2757,12 +2874,13 @@ RULES: list[Rule] = [
         sources=[SRC_ANTHROPIC_COT, SRC_WEI_COT, SRC_PROMPT_REPORT],
         check=rule_no_chain_of_thought,
         anthropic_ref="leverage-thinking-interleaved-thinking-capabilities",
-        obsolete_on=OPUS_5,
+        obsolete_on=OPUS_5 + FABLE,
         obsolete_why=(
-            "Extended thinking is on by default on Opus 5, so the reasoning "
-            "already happens. Asking for it *in the response* only converts "
-            "silent thinking into narration — and over-narration is already "
-            "the behaviour this model needs tuned down."
+            "Thinking is on by default on Opus 5, and always on (it cannot be "
+            "switched off) on Opus 5.5 and Fable, so the reasoning already "
+            "happens. Asking for it *in the response* only converts silent "
+            "thinking into narration, and a prompt that pushes the model to "
+            "reproduce its reasoning can be declined outright."
         ),
     ),
     Rule(
@@ -2939,6 +3057,37 @@ RULES: list[Rule] = [
         check=rule_subagent_for_verification,
         anthropic_ref="subagent-orchestration",
         applies_only_on=OPUS_5,
+    ),
+    Rule(
+        id="think-less-prompt",
+        tier=3,
+        name="Asking a model to think less",
+        guidance=(
+            "User asked you to think less or answer without deliberating. "
+            "On this model thinking cannot be switched off, and prompting is "
+            "the weaker lever. Keep this answer short and direct, and mention "
+            "once that `/effort low` (or starting with `claude --effort low`) "
+            "cuts thinking, time and cost more reliably than asking."
+        ),
+        sources=[SRC_ANTHROPIC_MIGRATION, SRC_ANTHROPIC_EFFORT],
+        check=rule_think_less_prompt,
+        applies_only_on=THINKING_ALWAYS_ON,
+    ),
+    Rule(
+        id="vague-style-avoid",
+        tier=3,
+        name="'Not generic' without naming what",
+        guidance=(
+            "User asked for a design that avoids a generic look but did not "
+            "say what to avoid. On this model a general 'avoid generic' only "
+            "swaps one default style for another. Name the defaults you "
+            "would reach for (for example a cream background, numbered "
+            "section labels, pill buttons) and ask which to rule out, or "
+            "rule out the ones you would have used and say so."
+        ),
+        sources=[SRC_ANTHROPIC_MIGRATION],
+        check=rule_vague_style_avoid,
+        applies_only_on=OPUS_5_5,
     ),
     Rule(
         id="severity-filter-recall",
@@ -3757,11 +3906,12 @@ TIPS: list[Tip] = [
         ),
         sources=[SRC_ANTHROPIC_COT, SRC_WEI_COT],
         check=_tip_chain_of_thought_check,
-        obsolete_on=OPUS_5,
+        obsolete_on=OPUS_5 + FABLE,
         obsolete_why=(
             "Mirrors `no-chain-of-thought`. Thinking is on by default on "
-            "Opus 5, so 'think it through step by step' buys narration, not "
-            "reasoning that wasn't already happening."
+            "Opus 5 and always on for Opus 5.5 and Fable, so 'think it "
+            "through step by step' buys narration, not reasoning that wasn't "
+            "already happening."
         ),
     ),
     Tip(
@@ -3982,6 +4132,14 @@ RULE_HELP = {
         "catches": "Spawning a subagent whose job is checking work done in this session.",
         "bad": "implement the migration, then use a subagent to verify your changes",
         "good": "implement the migration and confirm it inline — run the suite and report the result"},
+    "think-less-prompt": {
+        "catches": "Asking a model whose thinking can't be switched off to think less — effort is the lever that works.",
+        "bad": "what port does postgres use? don't overthink it",
+        "good": "/effort low, then: what port does postgres use?"},
+    "vague-style-avoid": {
+        "catches": "A design ask that says 'not generic' without naming the patterns to avoid.",
+        "bad": "build a landing page that doesn't look generic",
+        "good": "build a landing page; no cream background, no numbered 01/02/03 labels, no pill buttons"},
     "severity-filter-recall": {
         "catches": "A review ask capped to high-severity findings, which suppresses real ones.",
         "bad": "review auth.py and only report critical issues",
@@ -5946,9 +6104,31 @@ def main() -> int:
             k = orig.lower()
             top[k] = int(top.get(k, 0)) + 1
 
+    # v1.6.0 — `model_rules: {"<model>": {"*": "off"}}` switches the coach off
+    # for that model: nothing is analyzed, praised or counted, so mastery is
+    # not earned or lost on prompts the user chose not to coach.
+    _model = resolve_model(cfg, cwd)
+    if coach_off_for_model(cfg, _model):
+        g["updated_at"] = _now_iso()
+        l["updated_at"] = _now_iso()
+        save_json(GLOBAL_STATE, g)
+        save_json(local_dir / "state.json", l)
+        append_log(local_dir, {
+            "t": _now_iso(),
+            "fired": [],
+            "positive_fires": [],
+            "mastery_events": [],
+            "chosen": None,
+            "praise": None,
+            "outcome": f"skipped:model-off:{_model}",
+            "prompt": prompt_raw[:400],
+            "corrections": [],
+        })
+        return 0
+
     # v1.4.0 — drop rules the running model has made obsolete before anything
     # else looks at the catalog.
-    carved = carved_out_rules(cfg, resolve_model(cfg, cwd))
+    carved = carved_out_rules(cfg, _model)
     # v0.9.0 — split practicing (capped at max_active) from mastered
     # (uncapped, evaluated on every prompt, longer cooldown).
     active_practicing, active_mastered = active_rules_split(cfg, g, l, carved)

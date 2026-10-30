@@ -7,6 +7,13 @@ This log groups changes by date and tags each entry with the plugin and the vers
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/); the marketplace itself is
 unreleased/rolling (no global version).
 
+## 2026-10-29
+
+### Added
+- **prompt-coach 1.6.0** — Fable gets its own gate, checked against its own guidance rather than copied from Opus. Only the chain-of-thought rule and tip are off on Fable 5, Fable 5.1 and Mythos 5.1, because thinking is always on there. The verification and delegation advice stays on, because Fable's guidance asks for explicit self-checks and more sub-agents, the opposite of Opus 5. The two Opus-only rules that warn against self-checks stay off on Fable for the same reason.
+- **prompt-coach 1.6.0** — a second pass on Opus 5.5. Its guidance says the Opus 5 patterns still hold, so the existing gate is unchanged. Two new rules come from what it adds: `think-less-prompt` (Opus 5.5 and Fable) points at `/effort low` when a prompt asks the model to think less, since prompting is the weaker lever when thinking cannot be switched off; `vague-style-avoid` (Opus 5.5) catches a design ask that says "not generic" without naming what to avoid. Neither fired on 10,646 real logged prompts.
+- **prompt-coach 1.6.0** — a switch per model. In `model_rules`, the id `*` now covers the whole catalog: `"*": "off"` turns the coach off for one model, and `"*": "on"` ignores that model's shipped gates. A new `config model` command shows what is off on the running model and why, and sets the switch by the name you would say: `config model fable '*' off`, `config model opus-5-5 no-verify-loop on`.
+
 ## 2026-10-12
 
 ### Docs

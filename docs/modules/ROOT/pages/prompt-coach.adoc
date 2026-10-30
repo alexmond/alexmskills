@@ -141,6 +141,7 @@ Claude edits your config file — or runs the right command — when you say any
 
 * *"coach off <rule-id>"* — permanently disable one rule
 * *"coach on <rule-id>"* — re-enable it
+* *"coach off on fable"* — the whole coach off for one model; *"coach off <rule-id> on opus 5.5"* — one rule for one model. See xref:prompt-coach-config.adoc[Configuration] → per-model switch.
 * *"disable praise"* — silence encouragement, keep coaching
 
 *Bug reporting:*
@@ -173,7 +174,7 @@ For cross-repo analytics of coach activity, say *"log review"* or *"daily review
 
 // BEGIN generated-summary (gen-rules-doc.py — do not edit by hand)
 
-The catalog ships **45 rules** across 6 tiers (L1 6 · L2 4 · L3 13 · L4 5 · L5 12 · L6 5), each with a mirroring **positive detector** (45 total) so mastery is *earned by demonstration*. Behavior is tuned by **40 configuration keys** (see xref:prompt-coach-config.adoc#config-reference[the full table]).
+The catalog ships **47 rules** across 6 tiers (L1 6 · L2 4 · L3 15 · L4 5 · L5 12 · L6 5), each with a mirroring **positive detector** (47 total) so mastery is *earned by demonstration*. Behavior is tuned by **40 configuration keys** (see xref:prompt-coach-config.adoc#config-reference[the full table]).
 
 // END generated-summary
 

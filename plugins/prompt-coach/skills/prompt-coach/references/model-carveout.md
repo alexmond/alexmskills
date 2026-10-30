@@ -60,6 +60,17 @@ wrong:
 | `self-check-request` | The user asking the model to double-check or re-verify its own work. Opus 5 guidance calls this an inversion of standard practice: the model already verifies, so the phrasing buys work, not correctness. On Opus 4.8 the same ask is good prompting. |
 | `subagent-for-verification` | The user asking for a subagent whose job is checking work done in this session. *"Do NOT use subagents for … review, verification, or to double check your work. Verification belongs in your main agent loop."* |
 
+Two more (v1.6) come from the Opus 5.5 guidance:
+
+| Rule | Gated to | What it catches |
+|---|---|---|
+| `think-less-prompt` | Opus 5.5, Fable 5 / 5.1, Mythos 5.1 | The user asking the model to think less or not to overthink. Thinking cannot be switched off on these models, and the guidance says to "lower the effort level before adding 'think less' instructions": effort cuts thinking, cost and latency more reliably than prompting. The coach answers briefly and points at `/effort low`. |
+| `vague-style-avoid` | Opus 5.5 | A design ask that says "not generic" or "not AI-looking" without naming what to avoid. Asked for frontend work without design direction, Opus 5.5 falls back on a few default styles, and "a general instruction such as 'avoid a generic AI look' mostly swaps one default for another". Naming the patterns is what works. |
+
+Neither fired on 10,646 real prompts from this machine's logs. That is the
+calibration result: no false positives, and also no evidence yet of how often
+they help.
+
 A third rule from the same guidance, `severity-filter-recall`, is **not**
 gated: a review ask capped to "only critical issues" depresses measured recall,
 and the guidance notes this is unchanged from 4.7 onward.
@@ -88,6 +99,35 @@ The evidence for listing it:
   model to reproduce its reasoning in the response can be *declined*. That
   makes `no-chain-of-thought` — "think it through in your response" — more
   wrong here than on Opus 5, not less.
+
+Re-checked on 2026-10-29 against the current Opus 5.5 guidance. It says the
+Opus 5 prompting patterns "remain a reasonable starting point" and asks for
+Opus 5-specific instructions to be re-tested rather than dropped, so the gate
+is unchanged. What it adds is two new prompt-level shifts, which became the two
+v1.6 rules above.
+
+## Fable (v1.6)
+
+Fable 5, Fable 5.1 and Mythos 5.1 (the same model as Fable 5.1, per the
+guidance) are listed by name in `FABLE`. They do **not** inherit the Opus gate,
+because their guidance runs the other way on two of the three points:
+
+| Item | On Fable | Why |
+|---|---|---|
+| `no-chain-of-thought`, `tip-chain-of-thought` | **off** | Thinking is always on and the raw chain of thought is never returned. Asking for the reasoning in the reply buys narration, as on Opus 5. |
+| `no-verify-loop`, `tip-verify-loop` | on | "Make self-verification explicit. For long-running builds, instruct it to establish and run its own checking harness." |
+| `no-agents-for-parallel-lookup` | on | "Instead of suppressing delegation (a common prior-model guardrail), use sub-agents frequently." |
+| `self-check-request`, `subagent-for-verification` | off (Opus only) | "Separate fresh-context verifier sub-agents tend to outperform self-critique." Telling a Fable user not to use a verifier subagent would be wrong advice. |
+| `think-less-prompt` | on | Thinking is always on, so effort is the lever, as on Opus 5.5. |
+
+Other Fable guidance was checked and needs no rule change: "give the reason,
+not just the request" is what `implicit-goal` already teaches, and "state
+boundaries explicitly" is `missing-guardrails`. The guidance against
+anti-formatting language is about system prompts, not a user's one-off "no
+bullets", so no rule was added for it.
+
+`claude-fable-6` or `claude-mythos-5` are not gated until someone lists them
+with evidence.
 
 ## What is deliberately kept
 
@@ -137,6 +177,25 @@ parallelizable" case the guidance still endorses delegating.
   This table, unlike the shipped gates, IS matched by prefix — it is your
   own, and a short key such as `claude-opus-5` is a convenient way to cover
   Opus 5 and 5.5 together. A longer key (`claude-opus-5-5`) overrides it.
+
+  The id `*` stands for every rule and tip (v1.6). `"*": "off"` switches the
+  coach off for that model: the hook logs `skipped:model-off` and analyzes
+  nothing, so no mastery is earned or lost. `"*": "on"` ignores every shipped
+  gate on that model. A named id beats `*`, so
+  `{"*": "off", "vague-reference": "on"}` runs that one rule only.
+
+  The easy way to set it is the `model` command, which takes a model the way
+  you would say it:
+
+  ```bash
+  config.py model                                   # what is off on this model, and why
+  config.py --scope global model fable '*' off      # coach off on every Fable model
+  config.py --scope global model opus-5-5 no-verify-loop on
+  config.py --scope global model fable '*' clear    # back to the shipped default
+  ```
+
+  `fable` becomes the prefix `claude-fable`, and `Opus 5.5` becomes
+  `claude-opus-5-5`.
 
   `"on"` forces an item back on for that model, overriding a shipped gate;
   `"off"` silences one the shipped gate leaves on. Longest matching prefix
