@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brand gallery</title>
+<style>
+:root{--bg:#faf7f1;--panel:#fff;--fg:#221d18;--muted:#6a5f54;--line:#e3d9c7;--accent:#1f6f78;--accent-fg:#fff;--love:#b5522d;--maybe:#b88a1f;--no:#7b7b7b;--shadow:0 1px 3px rgba(40,30,20,.12)}
+:root[data-theme="dark"]{--bg:#14110e;--panel:#1d1915;--fg:#efe7da;--muted:#b3a794;--line:#38312a;--accent:#4fb3bf;--accent-fg:#0b1a1c;--love:#e07a52;--maybe:#e0b24a;--no:#9a9a9a;--shadow:none}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14110e;--panel:#1d1915;--fg:#efe7da;--muted:#b3a794;--line:#38312a;--accent:#4fb3bf;--accent-fg:#0b1a1c;--love:#e07a52;--maybe:#e0b24a;--no:#9a9a9a;--shadow:none}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+header,main,footer{max-width:1200px;margin:0 auto;padding:0 16px}
+header{padding-top:20px;padding-bottom:8px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between}
+h1{font-size:1.6rem;margin:0}
+h2{font-size:1.25rem;margin:2rem 0 .3rem}
+.sub{color:var(--muted);margin:.2rem 0 0}
+button,select,textarea,input{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:.3rem .7rem}
+button:hover{border-color:var(--accent)}
+button:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.primary{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:.8rem 0}
+.bar label{color:var(--muted);font-size:.9rem}
+select{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.3rem .5rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column}
+.card .body{padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.card h3{margin:0;font-size:1rem}
+.meta{color:var(--muted);font-size:.85rem}
+.thumb{width:100%;aspect-ratio:4/3;object-fit:contain;background:repeating-conic-gradient(#0000 0 25%,#8881 0 50%) 0 0/16px 16px;cursor:zoom-in;display:block;border:0}
+.pending{border-style:dashed;background:transparent;box-shadow:none}
+.pending .ph{aspect-ratio:4/3;display:grid;place-items:center;color:var(--muted);font-size:.9rem;text-align:center;padding:12px}
+.swatches{display:flex;gap:0;height:28px}
+.swatches span{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.chip{font-size:.78rem;border:1px solid var(--line);border-radius:999px;padding:0 8px;color:var(--muted)}
+.rate{display:flex;gap:6px;flex-wrap:wrap}
+.rate button[aria-pressed="true"].love{background:var(--love);border-color:var(--love);color:#fff}
+.rate button[aria-pressed="true"].maybe{background:var(--maybe);border-color:var(--maybe);color:#111}
+.rate button[aria-pressed="true"].no{background:var(--no);border-color:var(--no);color:#fff}
+.uses{display:flex;flex-wrap:wrap;gap:4px}
+.uses button{font-size:.78rem;padding:0 8px;border-radius:999px}
+.uses button[aria-pressed="true"]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+textarea{width:100%;min-height:2.6rem;background:transparent;border:1px solid var(--line);border-radius:8px;padding:.35rem .5rem;resize:vertical}
+details summary{cursor:pointer;color:var(--muted);font-size:.85rem}
+details pre{white-space:pre-wrap;font-size:.8rem;color:var(--muted);margin:.4rem 0 0}
+.summary{position:sticky;bottom:0;background:var(--panel);border-top:1px solid var(--line);margin-top:2rem;padding:10px 16px;z-index:5}
+.summary .inner{max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+#lightbox{position:fixed;inset:0;background:rgba(10,8,6,.88);display:none;place-items:center;z-index:20;padding:16px}
+#lightbox.open{display:grid}
+#lightbox .box{max-width:min(1100px,100%);max-height:100%;display:flex;flex-direction:column;gap:8px;align-items:center}
+#lightbox img{max-width:100%;max-height:78vh;background:#fff;border-radius:8px}
+#lightbox .cap{color:#eee;font-size:.9rem;max-width:900px;text-align:center}
+.note{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:8px 12px;margin:.6rem 0;color:var(--muted);font-size:.92rem}
+@media (max-width:560px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="ttl">Brand gallery</h1>
+    <p class="sub">Look at the graphics, then rate them and pick directions. Your choices stay in this browser and can be exported.</p>
+  </div>
+  <div class="bar" style="margin:0">
+    <button id="theme" type="button" aria-label="Change colour theme">Theme: auto</button>
+  </div>
+</header>
+<main>
+  <div class="note">All images are AI-generated concepts (Codex and Grok) from the brief below. Generated images may not be protectable as a logo; the chosen direction would be redrawn as a clean vector. Check the name for clashes before any trademark use.</div>
+  <details><summary>Show the design brief used for every image</summary><pre id="brief"></pre></details>
+
+  <h2>1. Directions</h2>
+  <p class="sub">Mark each direction Love, Maybe or No. These are ideas, so you can choose before any image exists.</p>
+  <div class="grid" id="directions"></div>
+
+  <h2>2. Graphics</h2>
+  <div class="bar">
+    <label>Tool <select id="f-tool"><option value="">All</option></select></label>
+    <label>Kind <select id="f-family"><option value="">All</option></select></label>
+    <label>Show <select id="f-rate"><option value="">All</option><option value="love">Loved</option><option value="maybe">Maybe</option><option value="none">Not rated</option></select></label>
+    <label><input type="checkbox" id="f-pending" checked> show waiting cards</label>
+    <span class="meta" id="count"></span>
+  </div>
+  <div class="grid" id="graphics"></div>
+</main>
+<div class="summary"><div class="inner">
+  <span id="sumtext" class="meta"></span>
+  <span class="rate">
+    <button type="button" id="copy" class="primary">Copy my choices (Markdown)</button>
+    <button type="button" id="dl-md">Download .md</button>
+    <button type="button" id="dl-json">Download .json</button>
+    <button type="button" id="clear">Clear</button>
+  </span>
+</div></div>
+<footer><p class="meta">Built from <code>branding/images</code> by <code>scripts/build_brand_gallery.py</code>. Data generated <span id="gen"></span>.</p></footer>
+
+<div id="lightbox" role="dialog" aria-modal="true" aria-label="Image preview"><div class="box"><img id="lb-img" alt=""><div class="cap" id="lb-cap"></div><button type="button" id="lb-close" class="primary">Close (Esc)</button></div></div>
+
+<script src="gallery-data.js"></script>
+<script>
+(function(){
+var G = window.GALLERY || {directions:[],images:[],prompts:[],brief:"",generated:""};
+var P = (window.GALLERY.project||"brand").toLowerCase().replace(/[^a-z0-9]+/g,"-");
+var KEY = P+"-brand-gallery-v1";
+document.getElementById("ttl").textContent = (window.GALLERY.project||"Brand")+" brand gallery"; document.title = document.getElementById("ttl").textContent;
+var state = {directions:{}, images:{}};
+function load(){ try{ var s = localStorage.getItem(KEY); if(s) state = JSON.parse(s); }catch(e){} state.directions = state.directions||{}; state.images = state.images||{}; }
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){} }
+load();
+var $ = function(id){ return document.getElementById(id); };
+function el(tag, attrs, kids){ var e = document.createElement(tag); for(var k in (attrs||{})){ if(k==="text") e.textContent = attrs[k]; else if(k==="class") e.className = attrs[k]; else e.setAttribute(k, attrs[k]); } (kids||[]).forEach(function(c){ if(c) e.appendChild(c); }); return e; }
+$("brief").textContent = G.brief; $("gen").textContent = G.generated;
+
+/* theme */
+var themes = ["auto","light","dark"], ti = 0;
+try{ var t = localStorage.getItem(P+"-brand-theme"); if(t && themes.indexOf(t)>=0) ti = themes.indexOf(t); }catch(e){}
+function applyTheme(){ var t = themes[ti]; if(t==="auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t); $("theme").textContent = "Theme: " + t; try{ localStorage.setItem(P+"-brand-theme", t); }catch(e){} }
+$("theme").addEventListener("click", function(){ ti = (ti+1)%3; applyTheme(); }); applyTheme();
+
+function rateButtons(get, set){
+  var wrap = el("div",{class:"rate"});
+  [["love","♥ Love"],["maybe","◐ Maybe"],["no","✕ No"]].forEach(function(p){
+    var b = el("button",{type:"button",class:p[0],"aria-pressed":get()===p[0]?"true":"false","aria-label":p[1]},[]); b.textContent = p[1];
+    b.addEventListener("click", function(){ set(get()===p[0] ? "" : p[0]); refresh(); });
+    wrap.appendChild(b);
+  });
+  return wrap;
+}
+function noteBox(get, set){ var t = el("textarea",{placeholder:"Note (optional)","aria-label":"Note"}); t.value = get()||""; t.addEventListener("input", function(){ set(t.value); updateSummary(); }); return t; }
+
+/* directions */
+function renderDirections(){
+  var host = $("directions"); host.innerHTML = "";
+  G.directions.forEach(function(d){
+    var st = state.directions[d.id] = state.directions[d.id]||{};
+    var sw = el("div",{class:"swatches"}); d.palette.forEach(function(c){ var s = el("span"); s.style.background = c; s.title = c; sw.appendChild(s); });
+    var chips = el("div",{class:"chips"}); d.keywords.forEach(function(k){ chips.appendChild(el("span",{class:"chip",text:k})); });
+    var body = el("div",{class:"body"},[ el("h3",{text:d.id+". "+d.name}), el("div",{text:d.blurb}), chips,
+      rateButtons(function(){return st.rating;}, function(v){st.rating=v;save();}),
+      noteBox(function(){return st.note;}, function(v){st.note=v;save();}) ]);
+    host.appendChild(el("div",{class:"card"},[sw, body]));
+  });
+}
+
+/* graphics */
+var tools = {}, fams = {};
+G.images.forEach(function(i){ tools[i.tool]=1; fams[i.family]=1; });
+G.prompts.forEach(function(p){ fams[p.family]=1; });
+Object.keys(tools).sort().forEach(function(t){ var o = el("option",{value:t,text:t}); $("f-tool").appendChild(o); });
+Object.keys(fams).sort().forEach(function(f){ var o = el("option",{value:f,text:f}); $("f-family").appendChild(o); });
+["f-tool","f-family","f-rate","f-pending"].forEach(function(id){ $(id).addEventListener("change", renderGraphics); });
+var USES = ["Logo","Favicon","Hub hero","Social","Pattern","Icons"];
+
+function openLb(i){ $("lb-img").src = i.file; $("lb-img").alt = i.title; $("lb-cap").textContent = i.title + " | " + i.tool + " | " + (promptText(i.prompt_id)||""); $("lightbox").classList.add("open"); $("lb-close").focus(); }
+function closeLb(){ $("lightbox").classList.remove("open"); }
+$("lb-close").addEventListener("click", closeLb); $("lightbox").addEventListener("click", function(e){ if(e.target===$("lightbox")) closeLb(); });
+document.addEventListener("keydown", function(e){ if(e.key==="Escape") closeLb(); });
+function promptText(id){ var p = G.prompts.filter(function(x){return x.id===id;})[0]; return p ? p.text : ""; }
+
+function renderGraphics(){
+  var host = $("graphics"); host.innerHTML = "";
+  var ft = $("f-tool").value, ff = $("f-family").value, fr = $("f-rate").value, shown = 0;
+  G.images.forEach(function(i){
+    var st = state.images[i.file] = state.images[i.file]||{uses:[]};
+    if(ft && i.tool!==ft) return; if(ff && i.family!==ff) return;
+    if(fr==="love" && st.rating!=="love") return; if(fr==="maybe" && st.rating!=="maybe") return; if(fr==="none" && st.rating) return;
+    var img = el("img",{class:"thumb",src:i.file,alt:i.title,loading:"lazy"}); img.addEventListener("click", function(){ openLb(i); });
+    var uses = el("div",{class:"uses","aria-label":"Use this for"}); USES.forEach(function(u){
+      var b = el("button",{type:"button","aria-pressed":(st.uses||[]).indexOf(u)>=0?"true":"false",text:u});
+      b.addEventListener("click", function(){ st.uses = st.uses||[]; var ix = st.uses.indexOf(u); if(ix>=0) st.uses.splice(ix,1); else st.uses.push(u); save(); b.setAttribute("aria-pressed", ix>=0?"false":"true"); updateSummary(); });
+      uses.appendChild(b); });
+    var det = el("details",{},[ el("summary",{text:"Prompt"}), el("pre",{text:promptText(i.prompt_id)}) ]);
+    var body = el("div",{class:"body"},[ el("h3",{text:i.title}), el("div",{class:"meta",text:i.tool+" | "+i.family+" | "+i.date}), i.note ? el("div",{class:"meta",text:"Note: "+i.note}) : null,
+      rateButtons(function(){return st.rating;}, function(v){st.rating=v;save();}), uses,
+      noteBox(function(){return st.note;}, function(v){st.note=v;save();}), det ]);
+    host.appendChild(el("div",{class:"card"},[img, body])); shown++;
+  });
+  if($("f-pending").checked && !fr){
+    var wantTools = Object.keys(tools).length ? Object.keys(tools) : ["codex","grok"];
+    ["codex","grok"].forEach(function(t){ if(wantTools.indexOf(t)<0) wantTools.push(t); });
+    G.prompts.forEach(function(p){
+      wantTools.forEach(function(t){
+        if(ft && t!==ft) return; if(ff && p.family!==ff) return;
+        var has = G.images.some(function(i){ return i.tool===t && i.prompt_id===p.id; });
+        if(has) return;
+        var body = el("div",{class:"body"},[ el("h3",{text:p.title}), el("div",{class:"meta",text:t+" | "+p.family+" | waiting for image"}), el("details",{},[el("summary",{text:"Prompt"}), el("pre",{text:p.text})]) ]);
+        host.appendChild(el("div",{class:"card pending"},[ el("div",{class:"ph",text:"Not generated yet"}), body ]));
+      });
+    });
+  }
+  $("count").textContent = shown + " image" + (shown===1?"":"s") + " shown of " + G.images.length;
+}
+
+/* summary and export */
+function collect(){
+  var out = {date:new Date().toISOString().slice(0,10), directions:[], images:[]};
+  G.directions.forEach(function(d){ var s = state.directions[d.id]||{}; if(s.rating||s.note) out.directions.push({id:d.id,name:d.name,rating:s.rating||"",note:s.note||""}); });
+  G.images.forEach(function(i){ var s = state.images[i.file]||{}; if(s.rating||s.note||(s.uses&&s.uses.length)) out.images.push({file:i.file,title:i.title,tool:i.tool,rating:s.rating||"",uses:s.uses||[],note:s.note||""}); });
+  return out;
+}
+function markdown(){
+  var c = collect(), L = ["# "+(window.GALLERY.project||"Brand")+" brand selections ("+c.date+")",""];
+  ["love","maybe","no"].forEach(function(r){
+    var ds = c.directions.filter(function(d){return d.rating===r;});
+    if(ds.length){ L.push("## Directions: "+r,""); ds.forEach(function(d){ L.push("- "+d.id+". "+d.name+(d.note?": "+d.note:"")); }); L.push(""); }
+  });
+  var nd = c.directions.filter(function(d){return !d.rating;}); if(nd.length){ L.push("## Direction notes",""); nd.forEach(function(d){ L.push("- "+d.id+". "+d.name+": "+d.note); }); L.push(""); }
+  ["love","maybe","no"].forEach(function(r){
+    var is = c.images.filter(function(i){return i.rating===r;});
+    if(is.length){ L.push("## Images: "+r,""); is.forEach(function(i){ L.push("- "+i.file+" ("+i.tool+", "+i.title+")"+(i.uses.length?" use: "+i.uses.join(", "):"")+(i.note?" | "+i.note:"")); }); L.push(""); }
+  });
+  return L.join("\n");
+}
+function updateSummary(){
+  var c = collect(); var love = c.directions.filter(function(d){return d.rating==="love";}).map(function(d){return d.id;});
+  var li = c.images.filter(function(i){return i.rating==="love";}).length;
+  $("sumtext").textContent = "Directions loved: " + (love.join(", ")||"none") + " | Images loved: " + li + " | Rated or noted: " + (c.directions.length + c.images.length);
+}
+function download(name, text, type){ var a = el("a",{href:URL.createObjectURL(new Blob([text],{type:type})),download:name}); document.body.appendChild(a); a.click(); a.remove(); }
+$("copy").addEventListener("click", function(){
+  var t = markdown(); function fb(){ var ta = el("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); try{ document.execCommand("copy"); }catch(e){} ta.remove(); }
+  if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(t).catch(fb); } else fb();
+  $("copy").textContent = "Copied"; setTimeout(function(){ $("copy").textContent = "Copy my choices (Markdown)"; }, 1500);
+});
+$("dl-md").addEventListener("click", function(){ download(P+"-brand-selections.md", markdown(), "text/markdown"); });
+$("dl-json").addEventListener("click", function(){ download(P+"-brand-selections.json", JSON.stringify(collect(), null, 1), "application/json"); });
+$("clear").addEventListener("click", function(){ if(confirm("Clear all ratings and notes in this browser?")){ state = {directions:{},images:{}}; save(); refresh(); } });
+
+function refresh(){ renderDirections(); renderGraphics(); updateSummary(); }
+refresh();
+})();
+</script>
+</body>
+</html>

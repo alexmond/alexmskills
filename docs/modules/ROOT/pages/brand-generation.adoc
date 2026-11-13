@@ -1,0 +1,37 @@
+= Brand Generation
+:navtitle: brand-generation
+
+A repeatable way to settle a project's look with image generators (Codex, Grok). The agent writes a brief, runs prompt rounds, and builds a static gallery; the owner rates every image love / maybe / no by looking; the picks become a brand board, design tokens and a handoff.
+
+== Install
+
+[source,text]
+----
+/plugin install brand-generation@alexmskills
+----
+
+Or with the skills CLI: `npx skills add alexmond/alexmskills --skill brand-generation`. Use one, not both. See xref:getting-started.adoc#two-ways[Two ways to install].
+
+== Trigger it
+
+[source,text]
+----
+/brand-generation:brand-generation
+----
+
+Or ask: "generate branding for this project", "make a logo gallery", "build a brand board".
+
+== The method
+
+. Write the brief and three to six written directions.
+. Round 1: about eight prompts across logo marks, hero, social card, wordmarks, pattern, icons. Run both tools.
+. Build the gallery (`scripts/build_gallery.py`) and let the owner rate and export.
+. Save the export verbatim, add a short reading, run round 2 on what was loved.
+. Build the board and tokens; hand off.
+
+== Rules
+
+* Generated images are concepts, not a logo: plan a vector redraw and check the name before trademark use.
+* Never delete or overwrite images; rejects go to `rejected/`.
+* Keep private data out of prompts.
+* Codex runs one at a time (parallel gives HTTP 429).

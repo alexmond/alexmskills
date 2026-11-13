@@ -202,6 +202,7 @@ Install both and both draw: each adds its rows and then lets the next mod draw i
 | [`security-audit`](plugins/security-audit) | 🔧 | 1.1.0 | OWASP-style scan: injection, traversal, deserialization, secrets. |
 | [`research-sweep`](plugins/research-sweep) | 🔍 | 1.2.2 | Parallel research agents, then adversarial verification. |
 | [`review-agents`](plugins/review-agents) | 🔍 | 1.2.1 | Read-only review subagents for any stack: tests, PR review, dependency audit. |
+| [`brand-generation`](plugins/brand-generation) | 🔧 | 0.1.0 | Brand exploration with image generators: brief, rating gallery, board, tokens. |
 | [`spring-batch`](plugins/spring-batch) | 📚 | 0.1.1 | Spring Batch 5/6, grounded in runnable samples. |
 
 Two plugins in progress ship with a `-beta` suffix: `tune-repo-beta` and `systemic-fix-beta`.
@@ -261,6 +262,7 @@ Then just ask:
 /plugin install ticket-triage@alexmskills
 /plugin install review-agents@alexmskills
 /plugin install research-sweep@alexmskills
+/plugin install brand-generation@alexmskills
 /plugin install spring-batch@alexmskills
 /plugin install conductor@alexmskills
 /plugin install tune-repo-beta@alexmskills

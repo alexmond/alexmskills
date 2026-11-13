@@ -139,6 +139,9 @@ Domain knowledge skills, grounded in runnable samples.
 | xref:research-sweep.adoc[research-sweep]
 | Fans out independent research agents across distinct angles, then synthesizes and adversarially verifies the findings.
 
+| xref:brand-generation.adoc[brand-generation]
+| Explores a brand with image generators: brief, rating gallery, board, tokens, handoff.
+
 | xref:review-agents.adoc[review-agents]
 | Read-only specialist subagents for code review, test running, and dependency/CVE auditing on lighter model tiers.
 |===
