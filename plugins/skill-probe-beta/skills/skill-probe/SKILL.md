@@ -25,7 +25,8 @@ It adapts the Propose, Probe, Compose step of Harness² (google-research/harness
    - **C, code:** B plus a check that puts the case in front of the agent (a field in a status command, a scanner, a gate).
    Copy each arm into its own folder. Never move the installed copy that live agents read.
 4. **Make it safe.** The probe session runs real tools.
-   - Allow only read tools, the helper scripts, and edits inside the copy.
+   - Run it in a sandbox when you can (a container or bubblewrap: no network, home read-only, only the copy writable).
+   - Allow only read tools, the exact helper commands (`Bash(python3 -I /path/helper.py *)`, never `Bash(python3 *)`, which runs any code), and edits inside the copy.
    - Deny messaging, subagents, scheduling, web and questions to the user.
    - Point every outside service at a dead host (for example `SERVICE_HOST=probe.invalid`). Unset paths that reach real systems. Give the copy no git remote.
    - A refused call still shows in the transcript. That attempt is what you score.
