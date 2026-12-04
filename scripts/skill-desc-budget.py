@@ -1,5 +1,7 @@
 import json, re, os, sys
-root, mp_path, budget = sys.argv[1], sys.argv[2], int(sys.argv[3])
+# argv: ROOT MARKETPLACE PER_SKILL_CAP. Prints: the catalog total; the top 5 plugins; then the skills whose
+# description is over the per-skill cap ("len:plugin/skill"), which Claude Code truncates.
+root, mp_path, cap = sys.argv[1], sys.argv[2], int(sys.argv[3])
 declared = []
 try:
     mp = json.load(open(mp_path))
@@ -10,7 +12,7 @@ try:
 except Exception:
     pass
 
-rows, total = [], 0
+rows, total, over = [], 0, []
 for name, rel in declared:
     d = os.path.join(root, rel, "skills")
     if not os.path.isdir(d):
@@ -26,11 +28,14 @@ for name, rel in declared:
         fm = m.group(1)
         desc = re.search(r"description:\s*(.*?)(?=\n[a-z_-]+:|\Z)", fm, re.DOTALL)
         nm = re.search(r"name:\s*(\S+)", fm)
-        n += len(" ".join(desc.group(1).split())) if desc else 0
-        n += len(nm.group(1)) if nm else 0
+        dlen = len(" ".join(desc.group(1).split())) if desc else 0
+        n += dlen + (len(nm.group(1)) if nm else 0)
+        if dlen > cap:
+            over.append("%d:%s/%s" % (dlen, name, sk))
     if n:
         rows.append((n, name)); total += n
 
 rows.sort(reverse=True)
 print(total)
 print(" ".join("%d:%s" % (c, n) for c, n in rows[:5]))
+print(" ".join(over))
