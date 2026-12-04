@@ -147,7 +147,7 @@ Domain knowledge skills, grounded in runnable samples.
 |===
 
 Beta plugins carry a `-beta` suffix and live in the same marketplace — currently
-xref:tune-repo.adoc[tune-repo-beta] and xref:systemic-fix.adoc[systemic-fix-beta].
+xref:tune-repo.adoc[tune-repo-beta], xref:systemic-fix.adoc[systemic-fix-beta] and xref:skill-probe.adoc[skill-probe-beta].
 See xref:channels.adoc[Marketplace & Beta Plugins].
 
 == Four of these are one system

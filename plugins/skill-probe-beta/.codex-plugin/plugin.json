@@ -1,0 +1,43 @@
+{
+  "name": "skill-probe-beta",
+  "version": "0.1.0",
+  "description": "Test a change to a skill before you adopt it: replay a past task with a known right answer on a frozen copy of the real project, run the old and new versions side by side, score what the agent did from its tool calls, and keep the change only when the evidence says so. Built for self-learning skills that want to promote a learning to a rule.",
+  "author": {
+    "name": "Alex Mondshain",
+    "email": "alexmond@gmail.com"
+  },
+  "homepage": "https://www.alexmond.org/alexmskills/",
+  "repository": "https://github.com/alexmond/alexmskills",
+  "license": "MIT",
+  "keywords": [
+    "skills",
+    "evaluation",
+    "ab-test",
+    "self-learning",
+    "probe",
+    "beta"
+  ],
+  "skills": "./skills/",
+  "hooks": {},
+  "compatibility": {
+    "tier": 1,
+    "enforcement": "portable",
+    "needsToolTranslation": false
+  },
+  "interface": {
+    "displayName": "Skill Probe (beta)",
+    "shortDescription": "Test a change to a skill before you adopt it: replay a past task with a known right answer on a frozen copy of the real ",
+    "longDescription": "Test a change to a skill before you adopt it: replay a past task with a known right answer on a frozen copy of the real project, run the old and new versions side by side, score what the agent did from its tool calls, and keep the change only when the evidence says so. Built for self-learning skills that want to promote a learning to a rule.",
+    "developerName": "Alex Mondshain",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Use skill-probe-beta."
+    ],
+    "websiteURL": "https://www.alexmond.org/alexmskills/"
+  }
+}

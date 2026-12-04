@@ -42,3 +42,4 @@
 * Beta plugins
 ** xref:tune-repo.adoc[Tune Repo]
 ** xref:systemic-fix.adoc[Systemic Fix]
+** xref:skill-probe.adoc[Skill Probe]

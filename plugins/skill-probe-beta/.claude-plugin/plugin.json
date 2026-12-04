@@ -1,0 +1,13 @@
+{
+  "name": "skill-probe-beta",
+  "description": "Test a change to a skill before you adopt it: replay a past task with a known right answer on a frozen copy of the real project, run the old and new versions side by side, score what the agent did from its tool calls, and keep the change only when the evidence says so. Built for self-learning skills that want to promote a learning to a rule.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Alex Mondshain",
+    "email": "alexmond@gmail.com"
+  },
+  "homepage": "https://www.alexmond.org/alexmskills/",
+  "repository": "https://github.com/alexmond/alexmskills",
+  "license": "MIT",
+  "keywords": ["skills", "evaluation", "ab-test", "self-learning", "probe", "beta"]
+}

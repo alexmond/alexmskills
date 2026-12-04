@@ -386,6 +386,22 @@
         "image-generation",
         "gallery"
       ]
+    },
+    {
+      "name": "skill-probe-beta",
+      "displayName": "Skill Probe (beta)",
+      "source": "./plugins/skill-probe-beta",
+      "description": "Test a change to a skill before you adopt it: replay a past task with a known right answer on a frozen copy, run the old and new versions side by side, score tool calls, and keep the change only when the evidence says so. Beta \u2014 the `-beta` suffix is intentional; graduates to `skill-probe` when it earns its stable slot.",
+      "version": "0.1.0",
+      "category": "beta",
+      "keywords": [
+        "skills",
+        "evaluation",
+        "ab-test",
+        "self-learning",
+        "probe",
+        "beta"
+      ]
     }
   ]
 }

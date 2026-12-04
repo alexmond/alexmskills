@@ -7,6 +7,14 @@ This log groups changes by date and tags each entry with the plugin and the vers
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/); the marketplace itself is
 unreleased/rolling (no global version).
 
+## 2026-12-04
+
+### Changed
+- **make validate:** the description gate is per skill now. A skill whose description is over 1,536 characters (Claude Code's `skillListingMaxDescChars` default, past which it truncates) fails; the catalog total is shown for information only. The old rule summed every description in this catalog against 15,000, which blocked any new skill once the catalog reached 14,951. The shared listing budget Claude Code applies (a share of the context window, default 1%) spans all installed skills from every source, so it depends on what each user installs; skill-linter's `collection-desc-budget` rule still checks the installed set.
+
+### Added
+- **skill-probe-beta 0.1.0** — a new beta skill: test a change to a skill before you adopt it. It replays a past task with a known right answer on a frozen copy of the real project, runs a control, a text-only and a code-check version side by side, and scores tool calls, never answer text. Adapted from the Propose, Probe, Compose step of Harness² (google-research/harness2). First used on a planning loop that never asked an engine's owner for a missing feature: control 0 of 2, text 1 of 2, text plus a scanner 2 of 2, twelve runs, about $30.
+
 ## 2026-10-29
 
 ### Added

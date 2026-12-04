@@ -1,0 +1,53 @@
+= Skill Probe
+:navtitle: skill-probe
+:page-status: beta
+
+`skill-probe` tests a change to a skill before you adopt it. It replays a past task with a known right
+answer on a frozen copy of the real project, runs the old and new versions of the skill side by side,
+scores what the agent did from its tool calls, and keeps the change only when the evidence says so.
+
+It adapts the Propose, Probe, Compose step of Harness² (google-research/harness2) to one change at a
+time, with your own past mistakes as the test set. It suits self-learning skills: a learning stays in
+the log until a probe shows it changes behaviour, then it graduates to a rule or a code check.
+
+[NOTE]
+====
+`skill-probe-beta` ships with a `-beta` suffix. Expect changes; it graduates to `skill-probe` when it
+earns its stable slot. It sits beside `skill-creator` (evals on output) and
+`superpowers:writing-skills` (pressure scenarios): this one replays a real past failure and scores tool calls.
+====
+
+== Install
+
+[source,text]
+----
+/plugin install skill-probe-beta@alexmskills
+----
+
+The skill is a single `SKILL.md` with no hooks or scripts, so the skills CLI installs it complete:
+
+[source,bash]
+----
+npx skills add alexmond/alexmskills --skill skill-probe
+----
+
+== The loop
+
+. Pick a case with a known answer (a past miss a person had to point out).
+. Freeze the task at the last commit before the answer existed, and prove the answer is absent.
+. Propose three arms: control (the version that missed), text only, text plus a code check.
+. Make the probe safe: read tools and edits inside the copy only; outside services pointed at a dead host.
+. Write the measures and the cost cap before the first run.
+. Dry-run what is free (a scanner across all projects) before spending model runs.
+. Run at least two per arm, same prompt, fresh copy each.
+. Score from tool calls only, never from the answer text.
+. Decide: the control must miss; adopt the arm that wins with no new false alarms.
+. Record one dated lesson beside the skill, and keep the case as a regression probe.
+
+== Worked example
+
+A planning loop wrote "the engine cannot draw X" into data notes and never asked the engine's owner.
+Control: 0 of 2 runs filed the ticket. Text rule: 1 of 2. Text plus a scanner in the status command:
+2 of 2, with one unneeded ticket, fixed by an opt-out phrase. Twelve runs, about $30. The probe's own
+errors (a leaked answer through a time zone, an over-counting scorer, a mis-parsed prompt) are steps in
+the loop now.
