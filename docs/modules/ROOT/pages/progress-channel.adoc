@@ -112,6 +112,8 @@ Upgrades restart the daemon by handshake (0.4.0): `/health` reports the plugin v
 
 Only what must survive a restart is persisted: finished runs append to `~/.claude/progress/history.jsonl` — the learning data, `cat`/`jq`-able, no database. Live state is memory-only on purpose: if the daemon restarts, producers re-register on their next flush (the producer is the source of truth for its own job); a reboot kills the jobs anyway. And a job never fails because the tracker is sick — an unreachable, unspawnable daemon degrades the job to a warn-once untracked no-op.
 
+The daemon keeps its own log, `~/.claude/progress/daemon.log`, capped at 5 MB with three backups (`daemon.log.1` to `.3`; `PROGRESS_LOG_MAX_BYTES` changes the cap). A client that leaves before the reply is not logged, and request threads are capped at 64.
+
 == The discipline
 
 * *Register anything expected to exceed ~10s* — a sweep, a backgrounded command, a call that hands work elsewhere and returns early. `forecast <name>` answers "how long has this taken before" *prior* to starting.

@@ -7,6 +7,14 @@ This log groups changes by date and tags each entry with the plugin and the vers
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/); the marketplace itself is
 unreleased/rolling (no global version).
 
+## 2026-12-09
+
+### Fixed
+- **progress-channel 0.8.3** — the daemon no longer stops answering. `/jobs` rescanned the whole duration history once per job while holding the tracker lock (about 0.8 s at 200 jobs), so status-line polls queued behind it, timed out and left; one daemon reached 1,700+ threads and a 5.7 GB log of `BrokenPipeError` tracebacks, and `progress list` said "(daemon unreachable)". History is now indexed by job name (150 jobs over 3,000 rows takes under 0.3 s).
+- **progress-channel 0.8.3** — `daemon.log` is capped. The daemon rotates its own log at 5 MB with 3 backups (`PROGRESS_LOG_MAX_BYTES` to change), trims a runaway log to its last 5 MB at startup, and no longer logs a traceback when a client leaves before the reply. Handler threads are capped at 64 (a 503 beyond that) and a stalled client frees its thread after 10 s.
+- **progress-channel 0.8.3** — one job, one history row. A sweep that marked a job orphaned just before its own final report arrived left an orphan row and the real outcome. The late report now replaces the orphan, a running update brings the job back, and orphan rows already superseded by a real outcome are dropped at start-up and in the daily prune.
+- **progress-channel 0.8.3** — a job started inside a bash subshell (an `&&` list, a pipeline, a function) anchors to the script instead of the short-lived subshell, so it is no longer swept as orphaned (#50). `--pid $$` is still the way where that cannot work.
+
 ## 2026-12-04
 
 ### Changed

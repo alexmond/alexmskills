@@ -120,6 +120,148 @@ check("orphan: daemon sweep adjudicates dead pid",
                and jobs("t-orphan")[0]["state"] == "orphaned"),
       f"state={jobs('t-orphan')}")
 
+# 6b · start inside a forked subshell anchors to the script (#50) -----------
+if Path("/proc/self/stat").exists():
+    cli = f"{sys.executable} {HERE / 'progress.py'}"
+    sh = (f'P=""; true && P=$({cli} start --name t-andlist --total 2; true) || true\n'
+          f'echo "$$ $P"\n')
+    out = subprocess.run(["bash", "-c", sh], env=dict(os.environ),
+                         capture_output=True, text=True).stdout.split()
+    tok = json.loads((TMP / "tokens" / f"{out[1]}.json").read_text()) \
+        if len(out) == 2 else {}
+    check("start: subshell start anchors liveness to the script pid",
+          out and tok.get("pid") == int(out[0]), f"out={out} pid={tok.get('pid')}")
+
+# 6c · daemon log: capped, rotated, runaway trimmed, quiet on client gone -----
+lg_dir = TMP / "logtest"
+lg_dir.mkdir()
+lg = progress.RotatingLog(lg_dir / "daemon.log", max_bytes=2000, backups=2)
+for i in range(200):
+    lg.write(f"line {i:04d} " + "x" * 40 + "\n")
+files = sorted(f.name for f in lg_dir.iterdir())
+check("log: rotates into capped backups",
+      files == ["daemon.log", "daemon.log.1", "daemon.log.2"], str(files))
+check("log: every file stays near the cap",
+      all(f.stat().st_size < 2000 + 100 for f in lg_dir.iterdir()))
+check("log: newest line survives rotation",
+      "line 0199" in (lg_dir / "daemon.log").read_text())
+big = lg_dir / "big" / "daemon.log"
+big.parent.mkdir()
+big.write_text("".join(f"old {i}\n" for i in range(5000)))  # ~45 KB
+progress.RotatingLog(big, max_bytes=2000, backups=2)
+check("log: a runaway log keeps only its tail at startup",
+      big.stat().st_size <= 2000 and "old 4999" in big.read_text(),
+      f"size={big.stat().st_size}")
+
+if Path("/proc/self/fd").exists():
+    # The spawner hands the daemon the OLD log as fds 1/2. A trim that only
+    # swaps the path would keep the big inode (and its disk) alive for weeks.
+    fat = TMP / "fatlog"
+    fat.mkdir()
+    (fat / "daemon.log").write_text("x" * 100 + "\n" * 1 + ("y" * 99 + "\n") * 500)
+    probe = (
+        "import importlib.util,os,sys\n"
+        f"s=importlib.util.spec_from_file_location('p', r'{HERE / 'progress.py'}')\n"
+        "p=importlib.util.module_from_spec(s); s.loader.exec_module(p)\n"
+        f"fd=os.open(r'{fat / 'daemon.log'}', os.O_WRONLY|os.O_APPEND)\n"
+        "os.dup2(fd,1); os.dup2(fd,2); os.close(fd)\n"
+        f"p.RotatingLog(r'{fat / 'daemon.log'}', max_bytes=1000, own_stdio=True)\n"
+        "n=sum('(deleted)' in os.readlink(f'/proc/self/fd/{f}')"
+        " for f in os.listdir('/proc/self/fd') if os.path.islink(f'/proc/self/fd/{f}'))\n"
+        f"open(r'{fat / 'out.txt'}','w').write(str(n))\n")
+    held = subprocess.run([sys.executable, "-c", probe], capture_output=True,
+                          text=True)
+    check("log: trimming a runaway log frees the old inode (no deleted fds held)",
+          (fat / "out.txt").exists() and (fat / "out.txt").read_text() == "0",
+          f"{held.stderr!r} out={(fat / 'out.txt').exists() and (fat / 'out.txt').read_text()}")
+
+class _Gone(progress.QuietServer):
+    def __init__(self): self._slots = progress.threading.BoundedSemaphore(1)
+srv_q = _Gone()
+errs = []
+orig_he = progress.ThreadingHTTPServer.handle_error
+progress.ThreadingHTTPServer.handle_error = lambda *a: errs.append(1)
+try:
+    try:
+        raise BrokenPipeError
+    except BrokenPipeError:
+        srv_q.handle_error(None, ("127.0.0.1", 1))
+    quiet = not errs
+    try:
+        raise ValueError("real bug")
+    except ValueError:
+        srv_q.handle_error(None, ("127.0.0.1", 1))
+    loud = bool(errs)
+finally:
+    progress.ThreadingHTTPServer.handle_error = orig_he
+check("server: a client that left is not logged", quiet)
+check("server: a real handler error still is", loud)
+
+# /jobs cost must not grow with history x jobs: index, not a scan per job.
+import uuid as _uuid
+tr = progress.Tracker()
+tr.history = [{"name": f"n{i % 300}", "kind": "local", "total_bucket": 50,
+               "status": "done", "per_item": 1.0, "p95_gap": 1.0,
+               "seconds": 5.0, "finished_at": progress._now()}
+              for i in range(3000)]
+for i in range(150):
+    tr.upsert({"uid": _uuid.uuid4().hex, "name": f"n{i % 300}", "kind": "local",
+               "total": 50, "done": 5, "pid": os.getpid(), "host": tr.host,
+               "started_at": progress._now()})
+t0 = time.time()
+tr.snapshot()
+check("snapshot: 150 jobs x 3000 history rows under 0.3s",
+      time.time() - t0 < 0.3, f"{time.time() - t0:.2f}s")
+
+# 6d · one job, one history row: the sweep must not leave a second one --------
+def _fresh():
+    t = progress.Tracker()
+    t.history = []
+    return t
+def _rec(uid, **kw):
+    r = {"uid": uid, "name": "t-race", "kind": "local", "total": 4, "done": 0,
+         "pid": os.getpid(), "host": os.uname().nodename,
+         "started_at": progress._now()}
+    r.update(kw)
+    return r
+orig_ah = progress.append_history
+progress.append_history = lambda rec: None     # keep the real file out of it
+try:
+    t = _fresh()
+    t.upsert(_rec("a" * 32))
+    t.jobs["a" * 32]["pid"] = 2 ** 22 + 7       # producer looks dead to the sweep
+    t.sweep()
+    swept = [r["status"] for r in t.history]
+    t.upsert(_rec("a" * 32, done=4, status="done", seconds=3.0, per_item=0.75))
+    check("race: sweep first wrote an orphan row", swept == ["orphaned"], str(swept))
+    check("race: the late final report leaves ONE history row, the real one",
+          [r["status"] for r in t.history] == ["done"],
+          str([r["status"] for r in t.history]))
+    check("race: one finished entry, not two",
+          [j["status"] for j in t.finished] == ["done"],
+          str([j["status"] for j in t.finished]))
+
+    t = _fresh()
+    t.upsert(_rec("b" * 32))
+    t.jobs["b" * 32]["pid"] = 2 ** 22 + 7
+    t.sweep()
+    t.upsert(_rec("b" * 32, done=2))            # still alive: running update
+    check("race: a job reporting after the sweep is running again",
+          "b" * 32 in t.jobs and not t.finished and not t.history,
+          f"jobs={list(t.jobs)} fin={len(t.finished)} hist={len(t.history)}")
+finally:
+    progress.append_history = orig_ah
+legacy = [
+    {"name": "j", "status": "orphaned", "finished_at": "2026-12-02T11:44:34Z"},
+    {"name": "j", "status": "done", "seconds": 5, "finished_at": "2026-12-02T11:44:34Z"},
+    {"name": "k", "status": "orphaned", "finished_at": "2026-12-02T11:50:00Z"},
+    {"name": "p", "uid": "u1", "status": "orphaned", "finished_at": "x"},
+    {"name": "p", "uid": "u1", "status": "failed", "finished_at": "y"},
+]
+kept = [(r["name"], r["status"]) for r in progress.drop_superseded(legacy)]
+check("history: orphan row is dropped when the same job also has a real outcome",
+      kept == [("j", "done"), ("k", "orphaned"), ("p", "failed")], str(kept))
+
 # 7-8 · history: shape key + cap + persistence -------------------------------
 for i in range(25):
     with progress.Job("t-hist", total=100) as j:

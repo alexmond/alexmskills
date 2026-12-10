@@ -90,6 +90,7 @@ topic (3+ entries, ≥14 days) into **Conventions**/**Gotchas**; archive quarter
 > Format: `- YYYY-MM-DD — **topic-tag** — body ≤200 chars. Why: reason.` Enforced by the PreToolUse
 > lint hook; audit runs on SessionStart + PostCompact.
 
+- 2026-12-09 — **lock-held-scan** — progress 0.8.3: /jobs scanned all history per job under the tracker lock; pollers queued, timed out, left 5.7 GB of BrokenPipe logs. Why: the log was the symptom; a profile of snapshot() found the cause.
 - 2026-12-04 — **desc-cap-per-skill** — make validate now fails a skill whose description passes the 1,536-char per-skill cap (skillListingMaxDescChars) and shows the catalog total as information only. Why: the 15k catalog total (from a 2026-08 blog) blocked any new skill at 14,951, while Claude Code truncates per skill and its shared listing budget (1% of the context) spans every installed skill, so it depends on each user's set, not this catalog.
 - 2026-10-29 — **gate-per-family** — coach 1.6.0: Fable keeps the verify and delegate rules Opus 5 gates off; its guide asks for both. Why: copying a gate across model families would teach the opposite advice.
 - 2026-10-12 — **in-flight-is-evidence** — progress 0.8.2: ETA from completed work only said 6s/step through a 10-min step, then 0s with 12 left. Why: a fix for "counts up" had deleted the one case where it should.

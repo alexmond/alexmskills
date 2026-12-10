@@ -40,6 +40,7 @@ import os
 import re
 import signal
 import statistics
+import shutil
 import subprocess
 import sys
 import threading
@@ -249,6 +250,25 @@ def append_history(rec: dict) -> None:
         f.write(json.dumps(rec) + "\n")
 
 
+def drop_superseded(rows: list[dict]) -> list[dict]:
+    """One job, one row. A sweep can mark a job orphaned/stopped a moment
+    before its own final report lands, which used to leave an orphan row AND
+    the real outcome. Drop the orphan/stopped row when the same job (uid, or
+    for rows written before uid was recorded: same name and finish second)
+    also has a done/failed row."""
+    real_uid = {r.get("uid") for r in rows
+                if r.get("uid") and r.get("status") in ("done", "failed")}
+    real_key = {(r.get("name"), r.get("finished_at")) for r in rows
+                if r.get("status") in ("done", "failed")}
+    def superseded(r: dict) -> bool:
+        if r.get("status") not in ("orphaned", "stopped"):
+            return False
+        if r.get("uid"):
+            return r["uid"] in real_uid
+        return (r.get("name"), r.get("finished_at")) in real_key
+    return [r for r in rows if not superseded(r)]
+
+
 def compact_history(rows: list[dict]) -> list[dict]:
     """Retention: an ETA input, not an archive — last N runs per shape."""
     by_shape: dict[tuple, list[dict]] = {}
@@ -385,17 +405,32 @@ class Tracker:
         self.lock = threading.Lock()
         self.jobs: dict[str, dict] = {}       # uid -> live job dict
         self.finished: list[dict] = []        # recent finished, view only
-        self.history = compact_history(prune_history(load_history()))
+        self.history = compact_history(prune_history(drop_superseded(load_history())))
         # Startup is the safe writer moment: persist what retention and
         # compaction decided, so the file cannot grow without bound.
         rewrite_history(self.history)
         self._last_prune = time.time()
+        self._hist_idx: dict = {}
+        self._hist_key = None
         self.host = os.uname().nodename
+
+    def _hist(self, name) -> list[dict]:
+        """History rows for one job name, from an index rebuilt only when the
+        history changes. Every estimate asks for one name's rows; scanning
+        the whole history per job per request made /jobs cost jobs x history
+        while holding the lock (the daemon that stopped answering)."""
+        key = (id(self.history), len(self.history))
+        if self._hist_key != key:
+            idx: dict = {}
+            for r in self.history:
+                idx.setdefault(r.get("name"), []).append(r)
+            self._hist_idx, self._hist_key = idx, key
+        return self._hist_idx.get(name, [])
 
     def upsert(self, rec: dict) -> None:
         uid = rec["uid"]
         with self.lock:
-            job = self.jobs.get(uid, {})
+            job = self.jobs.get(uid) or self._reclaim(uid) or {}
             prev_done = job.get("done")
             job.update(rec)
             # A raw-POST producer may link a parent without naming it. Fill the
@@ -423,8 +458,26 @@ class Tracker:
             else:
                 self.jobs[uid] = job
 
+    def _reclaim(self, uid: str) -> dict | None:
+        """A job the sweep already wrote off (orphaned/stopped) has just
+        reported again, so the verdict was wrong or early — most often the
+        sweep won a race with the job's own final POST. Take it back: remove
+        the finished entry and its history row, and carry its fields forward
+        so the real outcome is the only row. Caller holds the lock."""
+        for i, old in enumerate(self.finished):
+            if old.get("uid") == uid and old.get("status") in ("orphaned",
+                                                               "stopped"):
+                del self.finished[i]
+                self.history = [r for r in self.history if r.get("uid") != uid]
+                self._hist_key = None
+                for k in ("status", "error", "finished_at", "seconds"):
+                    old.pop(k, None)
+                return old
+        return None
+
     def _record_history(self, job: dict) -> None:
         rec = {
+            "uid": job.get("uid"),
             "name": job.get("name"), "kind": job.get("kind"),
             "total_bucket": total_bucket(job.get("total")),
             "total": job.get("total"), "done": job.get("done", 0),
@@ -443,6 +496,7 @@ class Tracker:
             "parent_name": job.get("parent_name"),
         }
         self.history.append(rec)
+        self._hist_key = None
         append_history(rec)
 
     def sweep(self) -> None:
@@ -492,7 +546,8 @@ class Tracker:
             # hold (and serve estimates from) history a restart would prune.
             if time.time() - self._last_prune > 86400:
                 self._last_prune = time.time()
-                self.history = compact_history(prune_history(self.history))
+                self.history = compact_history(prune_history(drop_superseded(self.history)))
+                self._hist_key = None
                 rewrite_history(self.history)
 
     def _notify(self, job: dict, event: str) -> None:
@@ -536,7 +591,7 @@ class Tracker:
             timeout = job.get("ping_timeout")
             if timeout and silent > float(timeout):
                 return "stopped"
-            p95 = hist_p95_gap(self.history, job.get("name"))
+            p95 = hist_p95_gap(self._hist(job.get("name")), job.get("name"))
             if p95 is not None and silent > max(STALL_GAP_FACTOR * p95,
                                                 STALL_GAP_FLOOR):
                 return "stalled"
@@ -583,7 +638,8 @@ class Tracker:
         if not total:
             return None
         if job.get("done", 0) <= 0:
-            return hist_per_item(self.history, job.get("name"), job.get("kind"),
+            return hist_per_item(self._hist(job.get("name")), job.get("name"),
+                                 job.get("kind"),
                                  total_bucket(total))
         parts = self._rate_parts(job)
         return parts[0] if parts else None
@@ -595,7 +651,8 @@ class Tracker:
         if started is None:
             return None
         now = datetime.now(timezone.utc)
-        hist = hist_per_item(self.history, job.get("name"), job.get("kind"),
+        hist = hist_per_item(self._hist(job.get("name")), job.get("name"),
+                                 job.get("kind"),
                              total_bucket(total))
         marked = _parse_ts(job.get("done_at"))
         current, in_flight = None, 0.0
@@ -672,7 +729,8 @@ class Tracker:
         if expect and expect > 0:
             return min(0.99, elapsed / expect), "time"
 
-        hist = hist_median_seconds(self.history, job.get("name"), job.get("kind"))
+        hist = hist_median_seconds(self._hist(job.get("name")), job.get("name"),
+                                    job.get("kind"))
         if hist and hist > 0:
             return min(0.99, elapsed / hist), "eta"
 
@@ -944,6 +1002,131 @@ tick();setInterval(tick,2000);
 </script>"""
 
 
+LOG_MAX_BYTES = 5 * 1024 * 1024   # daemon.log size cap
+LOG_BACKUPS = 3                   # daemon.log.1 .. daemon.log.3 are kept
+MAX_HANDLERS = 64                 # concurrent request threads; more get a 503
+CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError,
+               TimeoutError)
+
+
+class RotatingLog:
+    """A text stream that caps its own file. The daemon's stdout/stderr point
+    at daemon.log for its whole life (weeks), so rotation has to happen inside
+    the daemon — a size check at spawn time never fires. Line-ish writes from
+    many handler threads are serialised by one lock, so records are not
+    interleaved the way two threads sharing a raw fd interleave them."""
+
+    def __init__(self, path: Path, max_bytes: int = LOG_MAX_BYTES,
+                 backups: int = LOG_BACKUPS, own_stdio: bool = False):
+        self.path, self.max_bytes, self.backups = Path(path), max_bytes, backups
+        self.own_stdio = own_stdio
+        self._lock = threading.Lock()
+        self._f = None
+        self._open()
+
+    def _trim_runaway(self) -> None:
+        """A log left by a daemon with no cap can be gigabytes. Keep only its
+        last max_bytes — the recent evidence — so rotation never banks the
+        whole thing as a backup."""
+        try:
+            if self.path.stat().st_size <= 4 * self.max_bytes:
+                return
+            tmp = self.path.with_name(self.path.name + ".trim")
+            with open(self.path, "rb") as src, open(tmp, "wb") as dst:
+                src.seek(-self.max_bytes, os.SEEK_END)
+                src.readline()   # drop the partial first line
+                shutil.copyfileobj(src, dst)
+            tmp.replace(self.path)
+        except OSError:
+            pass
+
+    def _open(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._trim_runaway()
+        self._f = open(self.path, "a", encoding="utf-8", errors="replace",
+                       buffering=1)
+        if self.own_stdio:
+            # The spawner handed us the OLD file as fds 1 and 2. Left alone,
+            # they keep a trimmed or rotated 5 GB inode alive (and its disk
+            # space) until the daemon exits, which is weeks.
+            for fd in (1, 2):
+                try:
+                    os.dup2(self._f.fileno(), fd)
+                except OSError:
+                    pass
+
+    def _rotate(self) -> None:
+        self._f.close()
+        for i in range(self.backups, 0, -1):
+            src = self.path if i == 1 else self.path.with_name(
+                f"{self.path.name}.{i - 1}")
+            dst = self.path.with_name(f"{self.path.name}.{i}")
+            try:
+                if i == self.backups:
+                    dst.unlink(missing_ok=True)
+                if src.exists():
+                    src.replace(dst)
+            except OSError:
+                pass
+        self._open()
+
+    def write(self, text: str) -> int:
+        with self._lock:
+            try:
+                if self._f.tell() >= self.max_bytes:
+                    self._rotate()
+                self._f.write(text)
+            except (OSError, ValueError):
+                pass   # a full disk must not take the tracker down
+        return len(text)
+
+    def flush(self) -> None:
+        with self._lock:
+            try:
+                self._f.flush()
+            except (OSError, ValueError):
+                pass
+
+    def isatty(self) -> bool:
+        return False
+
+
+class QuietServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that (a) does not print a traceback when a client
+    leaves before the answer is written — that is routine for a status line
+    that polls every second and times out — and (b) caps concurrent handler
+    threads, so a stuck call cannot grow the thread count without bound."""
+
+    daemon_threads = True
+    request_queue_size = 128
+
+    def __init__(self, *a, **kw):
+        self._slots = threading.BoundedSemaphore(MAX_HANDLERS)
+        super().__init__(*a, **kw)
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], CLIENT_GONE):
+            return
+        super().handle_error(request, client_address)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            try:   # tell the caller to back off instead of queueing a thread
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\n"
+                                b"Content-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 def run_daemon(bind_port: int | None = None,
                sweep_interval: float | None = None) -> None:
     tracker = Tracker()
@@ -964,6 +1147,8 @@ def run_daemon(bind_port: int | None = None,
     threading.Thread(target=sweeper, daemon=True).start()
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10   # a client that stalls mid-request frees its thread
+
         def log_message(self, *a):  # quiet
             pass
 
@@ -1071,7 +1256,7 @@ def run_daemon(bind_port: int | None = None,
             tracker.upsert(rec)
             self._json({"ok": True})
 
-    srv = ThreadingHTTPServer(("127.0.0.1", bind_port or port()), Handler)
+    srv = QuietServer(("127.0.0.1", bind_port or port()), Handler)
     print(f"progress daemon on {base_url()} (history: {home() / 'history.jsonl'})")
     srv.serve_forever()
 
@@ -1517,6 +1702,39 @@ def _token_record(state: dict, status: str = "running",
     return rec
 
 
+def _caller_pid() -> int:
+    """The pid a job's liveness should anchor to: the calling script.
+
+    `$(progress start ...)` inside an `&&`/`||` list, a pipeline or a shell
+    function leaves bash holding an extra forked subshell, so getppid() is a
+    process that exits within a second. A forked subshell has the same
+    cmdline as the shell that forked it (a nested script does not), so climb
+    while parent and grandparent look identical. Linux only; anywhere else
+    this is plain getppid().
+    """
+    def cmdline(pid: int) -> bytes | None:
+        try:
+            return Path(f"/proc/{pid}/cmdline").read_bytes()
+        except OSError:
+            return None
+
+    def ppid(pid: int) -> int | None:
+        try:
+            tail = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1]
+            return int(tail.split()[1])
+        except (OSError, IndexError, ValueError):
+            return None
+
+    pid = os.getppid()
+    for _ in range(8):
+        up = ppid(pid)
+        mine = cmdline(pid)
+        if not up or up <= 1 or not mine or mine != cmdline(up):
+            break
+        pid = up
+    return pid
+
+
 def cmd_start(argv: list[str]) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="progress start")
@@ -1532,7 +1750,7 @@ def cmd_start(argv: list[str]) -> int:
     ap.add_argument("--source")
     ap.add_argument("--detail")
     ap.add_argument("--pid", type=int,
-                    help="liveness pid (default: the calling script)")
+                    help="liveness pid (default: the calling script, found by climbing out of bash subshells)")
     ap.add_argument("--parent", metavar="TOKEN",
                     default=os.environ.get("PROGRESS_PARENT") or None,
                     help="run as a sub-job of this token (default: "
@@ -1556,7 +1774,7 @@ def cmd_start(argv: list[str]) -> int:
         "agent": session_identity()[2],
         "counters": {}, "gaps": [], "last_step": None,
         "last_post": 0.0, "started_at": _now(),
-        "pid": a.pid or os.getppid(), "host": os.uname().nodename,
+        "pid": a.pid or _caller_pid(), "host": os.uname().nodename,
         "parent": a.parent, "parent_name": parent_name,
     }
     _token_save(state["uid"], state)
@@ -1697,6 +1915,14 @@ def main(argv: list[str]) -> int:
         return 2
     verb, rest = argv[0], argv[1:]
     if verb == "daemon":
+        # Take over our own log: the spawner pointed fd 1/2 at daemon.log, but
+        # only the daemon can rotate it while it runs.
+        if os.environ.get("PROGRESS_LOG_ROTATE", "1") != "0":
+            sys.stdout = sys.stderr = RotatingLog(
+                home() / "daemon.log",
+                max_bytes=int(os.environ.get("PROGRESS_LOG_MAX_BYTES",
+                                             LOG_MAX_BYTES)),
+                own_stdio=True)
         run_daemon()
         return 0
     if verb == "run":

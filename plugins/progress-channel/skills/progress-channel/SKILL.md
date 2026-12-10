@@ -117,10 +117,11 @@ Liveness anchors to the **calling script's pid** (`--pid` overrides), so a
 script that dies without `finish` is swept as orphaned like any other
 producer.
 
-If you wrap the CLI in a shell **function** and call it inside `$( )`, add
-`--pid $$` to `start`. The CLI's parent is then a short-lived subshell, not
-your script, and without the flag the job is swept as orphaned within seconds
-while the script is still running.
+`start` climbs out of bash subshells on its own (Linux), so a start inside an
+`&&`/`||` list, a pipeline or a shell function anchors to your script. Where
+that cannot work (macOS, or a wrapper that changes the command line), pass
+`--pid $$`: the CLI's parent is then a short-lived subshell, and without the
+flag the job is swept as orphaned within seconds while the script runs.
 
 ## Integration examples
 
