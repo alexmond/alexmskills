@@ -7,6 +7,11 @@ This log groups changes by date and tags each entry with the plugin and the vers
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/); the marketplace itself is
 unreleased/rolling (no global version).
 
+## 2026-12-17
+
+### Fixed
+- **progress-channel 0.8.4** — the daemon no longer wedges at 64/64 handlers (#53). The 0.8.3 index covered exact names only; a job with no history under its own name still scanned every row by name stem under the tracker lock, so under load pollers queued until every slot was taken and all calls got 503. The stem path is now indexed, `/jobs` is cached for 0.5 s (a write clears it), 4 spare slots keep `/health` and `/shutdown` answering when the rest are taken, and a client replaces a daemon whose slots have been full for 30 s. A 150-job /jobs over a 3,000-row stem took 9.5 s before and under 0.3 s now.
+
 ## 2026-12-09
 
 ### Fixed

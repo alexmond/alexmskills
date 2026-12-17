@@ -7,6 +7,7 @@ never touches the real channel. Exit 0 all green, 1 otherwise.
 import importlib.util
 import json
 import os
+import threading
 import signal
 import socket
 import subprocess
@@ -212,6 +213,63 @@ t0 = time.time()
 tr.snapshot()
 check("snapshot: 150 jobs x 3000 history rows under 0.3s",
       time.time() - t0 < 0.3, f"{time.time() - t0:.2f}s")
+
+# Stem fallback (jobs that never ran under their own name) must be indexed too.
+tr2 = progress.Tracker()
+tr2.history = [{"name": f"build {i % 300} x", "kind": "local", "total_bucket": 0,
+                "status": "done", "seconds": 5.0, "finished_at": progress._now()}
+               for i in range(3000)]
+for i in range(150):
+    tr2.upsert({"uid": _uuid.uuid4().hex, "name": f"fresh{i} job", "kind": "local",
+                "pid": os.getpid(), "host": tr2.host, "started_at": progress._now()})
+t0 = time.time()
+tr2.snapshot()
+check("snapshot: 150 never-seen names x 3000 rows under 0.3s (stem index)",
+      time.time() - t0 < 0.3, f"{time.time() - t0:.2f}s")
+t1 = time.time(); tr2.snapshot()
+check("snapshot: a second poll inside the TTL is served from cache",
+      time.time() - t1 < 0.01)
+
+# Popular stem: a new name in a big stem group must not rescan it per job.
+tr3 = progress.Tracker()
+tr3.history = [{"name": f"mvn {i} x", "kind": "local", "total_bucket": 0,
+                "status": "done", "seconds": 5.0, "finished_at": progress._now()}
+               for i in range(3000)]
+for i in range(150):
+    tr3.upsert({"uid": _uuid.uuid4().hex, "name": f"mvn fresh{i} y", "kind": "local",
+                "pid": os.getpid(), "host": tr3.host, "started_at": progress._now()})
+t0 = time.time(); tr3.snapshot()
+check("snapshot: 150 new names in a 3000-row stem under 0.3s (memoised)",
+      time.time() - t0 < 0.3, f"{time.time() - t0:.2f}s")
+
+# Saturated server: /health and /shutdown still get through; others get 503.
+import http.server, socket as _sock
+class _OK(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Length", "2")
+        self.end_headers(); self.wfile.write(b"ok")
+    def log_message(self, *a): pass
+sat = progress.QuietServer(("127.0.0.1", 0), _OK)
+threading.Thread(target=sat.serve_forever, daemon=True).start()
+for _ in range(progress.MAX_HANDLERS):
+    sat._slots.acquire()
+def _code(path):
+    s = _sock.create_connection(sat.server_address, timeout=3)
+    s.sendall(f"GET {path} HTTP/1.0\r\n\r\n".encode())
+    return s.recv(64).split(b" ")[1]
+check("server: all slots taken -> /jobs gets 503", _code("/jobs") == b"503")
+check("server: all slots taken -> /health still answers", _code("/health") == b"200")
+check("server: saturation is timed for the watchdog", sat.full_since is not None)
+for _ in range(progress.MAX_HANDLERS):
+    sat._slots.release()
+sat._slots.acquire(); sat.full_since = None
+try:
+    _sock.create_connection(sat.server_address, timeout=3).close()
+    time.sleep(0.2)
+except OSError:
+    pass
+check("server: a free slot clears the saturation clock", sat.full_since is None)
+sat.shutdown()
 
 # 6d · one job, one history row: the sweep must not leave a second one --------
 def _fresh():

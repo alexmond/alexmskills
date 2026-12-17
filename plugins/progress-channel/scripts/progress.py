@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import socket
 import re
 import signal
 import statistics
@@ -411,7 +412,12 @@ class Tracker:
         rewrite_history(self.history)
         self._last_prune = time.time()
         self._hist_idx: dict = {}
+        self._stem_idx: dict = {}
+        self._stem_med: dict = {}
         self._hist_key = None
+        self._snap_lock = threading.Lock()
+        self._snap_at = 0.0
+        self._snap_rows: list[dict] = []
         self.host = os.uname().nodename
 
     def _hist(self, name) -> list[dict]:
@@ -422,13 +428,28 @@ class Tracker:
         key = (id(self.history), len(self.history))
         if self._hist_key != key:
             idx: dict = {}
+            sidx: dict = {}
             for r in self.history:
                 idx.setdefault(r.get("name"), []).append(r)
-            self._hist_idx, self._hist_key = idx, key
+                sidx.setdefault(_rec_stem(r), []).append(r)
+            self._hist_idx, self._stem_idx, self._hist_key = idx, sidx, key
+            self._stem_med = {}
         return self._hist_idx.get(name, [])
+
+    def _stem_median(self, stem, kind, project):
+        rows = self._hist_stem(stem)       # also refreshes the memo
+        k = (stem, kind, project)
+        if k not in self._stem_med:
+            self._stem_med[k] = hist_stem_median_seconds(rows, stem, kind, project)
+        return self._stem_med[k]
+
+    def _hist_stem(self, stem) -> list[dict]:
+        self._hist(None)            # make sure the indexes are current
+        return self._stem_idx.get(stem, [])
 
     def upsert(self, rec: dict) -> None:
         uid = rec["uid"]
+        self._snap_at = 0.0          # a write must show at once
         with self.lock:
             job = self.jobs.get(uid) or self._reclaim(uid) or {}
             prev_done = job.get("done")
@@ -738,16 +759,25 @@ class Tracker:
         # name stem in the same project first, then the stem anywhere. The
         # distinct 'eta~' label keeps a borrowed estimate honest.
         stem = name_stem(job.get("name"))
-        near = (hist_stem_median_seconds(self.history, stem, job.get("kind"),
-                                         job.get("project"))
-                or hist_stem_median_seconds(self.history, stem,
-                                            job.get("kind")))
+        near = (self._stem_median(stem, job.get("kind"), job.get("project"))
+                or self._stem_median(stem, job.get("kind"), None))
         if near and near > 0:
             return min(0.99, elapsed / near), "eta~"
 
         return min(0.95, 1 - math.exp(-elapsed / 90.0)), "creep"
 
     def snapshot(self) -> list[dict]:
+        """Cached for SNAP_TTL: a status line per session polls every second,
+        and under load the pollers queued behind one another until every
+        handler slot was taken. Concurrent callers now share one computation;
+        a write (upsert) drops the cache so a change still shows at once."""
+        with self._snap_lock:
+            if time.time() - self._snap_at > SNAP_TTL:
+                self._snap_rows = self._snapshot()
+                self._snap_at = time.time()
+            return list(self._snap_rows)
+
+    def _snapshot(self) -> list[dict]:
         """Every job, ordered as a tree: each parent immediately followed by
         its children, with a `depth` on every row.
 
@@ -1003,7 +1033,10 @@ tick();setInterval(tick,2000);
 
 
 LOG_MAX_BYTES = 5 * 1024 * 1024   # daemon.log size cap
+SNAP_TTL = 0.5
 LOG_BACKUPS = 3                   # daemon.log.1 .. daemon.log.3 are kept
+WEDGE_SECONDS = 30                # slots full this long = wedged; a client replaces the daemon
+SPARE_HANDLERS = 4                # kept for /health and /shutdown when the rest are taken
 MAX_HANDLERS = 64                 # concurrent request threads; more get a 503
 CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError,
                TimeoutError)
@@ -1102,6 +1135,8 @@ class QuietServer(ThreadingHTTPServer):
 
     def __init__(self, *a, **kw):
         self._slots = threading.BoundedSemaphore(MAX_HANDLERS)
+        self._spare = threading.BoundedSemaphore(SPARE_HANDLERS)
+        self.full_since = None   # when the slots last ran out; None = has room
         super().__init__(*a, **kw)
 
     def handle_error(self, request, client_address):
@@ -1109,8 +1144,29 @@ class QuietServer(ThreadingHTTPServer):
             return
         super().handle_error(request, client_address)
 
+    def _is_control(self, request) -> bool:
+        """Peek at the request line: /health and /shutdown must answer even
+        when every normal slot is stuck, or a client cannot tell a wedged
+        daemon from a healthy one, nor ask it to step aside."""
+        try:
+            request.settimeout(0.05)
+            head = request.recv(32, socket.MSG_PEEK)
+            request.settimeout(None)
+        except OSError:
+            return False
+        return head.startswith((b"GET /health", b"POST /shutdown"))
+
     def process_request(self, request, client_address):
-        if not self._slots.acquire(blocking=False):
+        if self._slots.acquire(blocking=False):
+            self.full_since = None
+        else:
+            if self.full_since is None:
+                self.full_since = time.time()
+            if self._is_control(request) and self._spare.acquire(blocking=False):
+                t = threading.Thread(target=self._spare_thread,
+                                     args=(request, client_address), daemon=True)
+                t.start()
+                return
             try:   # tell the caller to back off instead of queueing a thread
                 request.sendall(b"HTTP/1.0 503 Service Unavailable\r\n"
                                 b"Content-Length: 0\r\n\r\n")
@@ -1119,6 +1175,12 @@ class QuietServer(ThreadingHTTPServer):
             self.shutdown_request(request)
             return
         super().process_request(request, client_address)
+
+    def _spare_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._spare.release()
 
     def process_request_thread(self, request, client_address):
         try:
@@ -1169,6 +1231,7 @@ def run_daemon(bind_port: int | None = None,
             elif path.path == "/health":
                 self._json({"ok": True, "pid": os.getpid(),
                             "version": plugin_version(),
+                            "saturated_for": (time.time() - srv.full_since) if srv.full_since else 0,
                             "statusline_seen": wired["statusline_seen"]})
             elif path.path == "/jobs":
                 rows = tracker.snapshot()
@@ -1310,7 +1373,8 @@ def ensure_daemon() -> bool:
     global _spawn_attempted
     health = _get_json("/health", timeout=0.5)
     if health:
-        if _ver_tuple(plugin_version()) <= _ver_tuple(health.get("version")):
+        wedged = (health.get("saturated_for") or 0) >= WEDGE_SECONDS
+        if not wedged and _ver_tuple(plugin_version()) <= _ver_tuple(health.get("version")):
             return True
         if not _post_plain("/shutdown"):
             try:
