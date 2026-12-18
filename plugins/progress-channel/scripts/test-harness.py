@@ -884,8 +884,8 @@ if _port:
     os.environ["PROGRESS_PORT"] = _port
 
 # name-stem similarity (0.4.0) ----------------------------------------------
-check("stem: paths and digits stripped",
-      progress.name_stem("make /home/a/proj -j8") == "make j",
+check("stem: paths, digits and one-letter flags stripped",
+      progress.name_stem("make /home/a/proj -j8") == "make",
       repr(progress.name_stem("make /home/a/proj -j8")))
 check("stem: 'reel 03 restore' == 'reel 07 restore'",
       progress.name_stem("reel 03 restore") == progress.name_stem("reel 07 restore"))
@@ -893,6 +893,22 @@ check("stem: distinct commands stay distinct",
       progress.name_stem("maven build") != progress.name_stem("pytest run"))
 check("stem: pure-path name falls back to lowercased original",
       progress.name_stem("/usr/bin/x") == "/usr/bin/x")
+# run tags in one-off names (core, 17 Dec 2026: 132 of 147 creep bars were testrun names whose
+# stems never matched: f10-385b -> "fb", c366-base -> "cbase", red385j -> "redj")
+for a, b in (("f10-385b", "f10-385c"), ("c366-base", "c367-base"), ("sk385-n2A", "sk386-n2B"),
+             ("red385j", "red386k"), ("r367-green2", "r367-green3"), ("t385final", "t386final"),
+             ("mt20-red", "mt21-red"), ("main-385", "main-t367")):
+    check(f"stem: run tags dropped, {a!r} == {b!r}",
+          progress.name_stem(a) == progress.name_stem(b),
+          f"{progress.name_stem(a)!r} vs {progress.name_stem(b)!r}")
+check("stem: different words after the tag stay distinct",
+      progress.name_stem("r367-red") != progress.name_stem("r367-green")
+      and progress.name_stem("bs-shots-before") != progress.name_stem("bs-shots-after"))
+check("stem: no word part at all falls back to the name, so it matches nothing else",
+      progress.name_stem("385-2") == "385-2")
+_old_row = {"name": "f10-385b", "name_stem": "fb"}
+check("stem: a stored pre-0.8.5 stem is re-derived from the name on read",
+      progress._rec_stem(_old_row) == progress.name_stem("f10-385c"))
 
 _now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 _hist = [

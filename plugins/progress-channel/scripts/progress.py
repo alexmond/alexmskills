@@ -175,24 +175,29 @@ def _shape(rec: dict) -> tuple:
 
 
 def name_stem(name) -> str:
-    """Stable identity of a job name across argument noise: lowercase, tokens
-    that look like paths dropped, digits and punctuation stripped — so
-    'make /home/a' and 'make /home/b' share an estimate while staying
-    distinct from 'pytest'. Feeds the similar-job fallback, never the exact
-    name match."""
-    toks = []
+    """Stable identity of a job name across argument noise and run tags, for
+    the similar-job fallback (never the exact name match). Lowercase; tokens
+    that look like paths dropped; the rest split into letter runs, so digits,
+    '-', '_' and '.' separate words. Words of two or more letters are kept:
+    'make /home/a' and 'make /home/b' share an estimate, and so do the run
+    tags 'f10-385b'/'f10-385c' or 'red385j'/'red386k' (0.8.5: the old stem
+    joined what was left, 'fb' vs 'fc', and never matched). A name with only
+    one-letter runs keeps its first one; a name with none keeps itself."""
+    runs = []
     for t in str(name or "").lower().split():
         if "/" in t or "\\" in t:
             continue
-        t = re.sub(r"[^a-z]+", "", t)
-        if t:
-            toks.append(t)
-    return " ".join(toks[:4]) or str(name or "").strip().lower()
+        runs.extend(re.findall(r"[a-z]+", t))
+    words = [r for r in runs if len(r) >= 2]
+    if words:
+        return " ".join(words[:4])
+    return runs[0] if runs else str(name or "").strip().lower()
 
 
 def _rec_stem(rec: dict) -> str:
-    # rows written before 0.4.0 carry no name_stem; derive it on read
-    return rec.get("name_stem") or name_stem(rec.get("name"))
+    # derived on read from the name: rows before 0.4.0 carry no stem, and rows
+    # before 0.8.5 carry the old one, which never matched a run tag's mates
+    return name_stem(rec.get("name")) if rec.get("name") else (rec.get("name_stem") or "")
 
 
 def prune_history(rows: list[dict],

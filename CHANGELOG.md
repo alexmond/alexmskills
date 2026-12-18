@@ -10,6 +10,7 @@ unreleased/rolling (no global version).
 ## 2026-12-17
 
 ### Fixed
+- **progress-channel 0.8.5** — a one-off job name now borrows an estimate from its run-tag mates instead of showing a creep bar. The name stem joined what was left after removing digits, so `f10-385b` and `f10-385c` became `fb` and `fc` and never matched (132 of 147 creep bars in a day were such test-run names). The stem now keeps words of two or more letters (`red385j` → `red`, `c366-base` → `base`, `main-t367` → `main`), and history rows re-derive their stem from the name, so old rows match at once. Replayed on the real history since 16 Dec (317 first-time names): an estimate within 2x of the real time for 94 jobs instead of 51; a borrowed estimate more than 2x off for 51 instead of 17 (labelled `eta~`, as before); the rest still creep. Index rebuild over 3,197 rows: 159 ms, once per history change.
 - **progress-channel 0.8.4** — the daemon no longer wedges at 64/64 handlers (#53). The 0.8.3 index covered exact names only; a job with no history under its own name still scanned every row by name stem under the tracker lock, so under load pollers queued until every slot was taken and all calls got 503. The stem path is now indexed, `/jobs` is cached for 0.5 s (a write clears it), 4 spare slots keep `/health` and `/shutdown` answering when the rest are taken, and a client replaces a daemon whose slots have been full for 30 s. A 150-job /jobs over a 3,000-row stem took 9.5 s before and under 0.3 s now.
 
 ## 2026-12-09
